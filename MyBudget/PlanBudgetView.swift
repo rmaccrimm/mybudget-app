@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// The Plan page: each category's target, assigned, activity and available
-/// for the selected month, under the month's totals.
+/// for the selected month, under Ready to Assign, with the month's other
+/// totals in a sidebar on the right.
 struct PlanBudgetView: View {
     let plan: PlanModel
 
@@ -24,22 +25,12 @@ struct PlanBudgetView: View {
     private var navigable: ClosedRange<BudgetMonth> { BudgetMonth.navigableMonths() }
 
     var body: some View {
-        VStack(spacing: 0) {
+        HStack(spacing: 0) {
+            main
             if let month = plan.month {
-                HeaderBar(
-                    month: month,
-                    currencyCode: currency,
-                    moving: movingBinding(Category.readyToAssign),
-                    movePopover: { movePopover(from: Category.readyToAssign) },
-                    onManual: { moveSource = Category.readyToAssign },
-                    onAutomatic: showAutoAssign
-                )
                 Divider()
+                MonthSidebar(month: month, title: plan.selectedMonth.title, currencyCode: currency)
             }
-            if let loadError {
-                Text(loadError).foregroundStyle(.red).padding(8)
-            }
-            table
         }
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
@@ -117,6 +108,27 @@ struct PlanBudgetView: View {
         ) {
         } message: {
             Text(actionError ?? "")
+        }
+    }
+
+    /// Ready to Assign above the grid.
+    private var main: some View {
+        VStack(spacing: 0) {
+            if let month = plan.month {
+                HeaderBar(
+                    month: month,
+                    currencyCode: currency,
+                    moving: movingBinding(Category.readyToAssign),
+                    movePopover: { movePopover(from: Category.readyToAssign) },
+                    onManual: { moveSource = Category.readyToAssign },
+                    onAutomatic: showAutoAssign
+                )
+                Divider()
+            }
+            if let loadError {
+                Text(loadError).foregroundStyle(.red).padding(8)
+            }
+            table
         }
     }
 
@@ -222,13 +234,15 @@ struct PlanBudgetView: View {
 }
 
 private enum Column {
-    static let amount: CGFloat = 110
-    static let target: CGFloat = 300
+    static let amount: CGFloat = 92
+    static let target: CGFloat = 230
+    /// Between columns.
+    static let spacing: CGFloat = 8
 }
 
 private struct ColumnHeader: View {
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: Column.spacing) {
             Text("Category").frame(maxWidth: .infinity, alignment: .leading)
             Text("Target").frame(width: Column.target, alignment: .leading)
             Text("Assigned").frame(width: Column.amount, alignment: .trailing)
@@ -250,12 +264,13 @@ private struct GroupRow: View {
     var onAddCategory: (() -> Void)?
 
     var body: some View {
-        HStack(spacing: 12) {
-            HStack(spacing: 6) {
+        HStack(spacing: Column.spacing) {
+            HStack(spacing: 5) {
                 Text(name).font(.headline)
                 if let onAddCategory {
                     Button(action: onAddCategory) {
                         Image(systemName: "plus.circle.fill")
+                            .font(.system(size: 10))
                     }
                     .buttonStyle(.borderless)
                     .help("Add a category to \(name)")
@@ -299,13 +314,11 @@ private struct CategoryRow: View {
     private var isPayment: Bool { category.paymentAccountId != nil }
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: Column.spacing) {
             Text(category.name).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
 
             Group {
-                if isPayment {
-                    Text("")
-                } else if let status = entry?.targetStatus(currencyCode: currencyCode) {
+                if !isPayment, let status = entry?.targetStatus(currencyCode: currencyCode) {
                     Button(action: onTarget) {
                         switch status {
                         case .underfunded(let text):
@@ -318,9 +331,8 @@ private struct CategoryRow: View {
                     .lineLimit(1)
                     .help("Edit the target")
                 } else {
-                    Button("Set Target…", action: onTarget)
-                        .buttonStyle(.link)
-                        .foregroundStyle(.secondary)
+                    // The toolbar's Set Target covers categories without one.
+                    Text("")
                 }
             }
             .font(.callout)
@@ -335,7 +347,7 @@ private struct CategoryRow: View {
                 available(entry.available)
                     .frame(width: Column.amount, alignment: .trailing)
             } else {
-                Spacer().frame(width: Column.amount * 3 + 24)
+                Spacer().frame(width: Column.amount * 3 + Column.spacing * 2)
             }
         }
         .padding(.horizontal, 16)
@@ -420,7 +432,7 @@ private struct HeaderBar: View {
     var onAutomatic: () -> Void
 
     var body: some View {
-        HStack(alignment: .top, spacing: 24) {
+        HStack {
             HStack(spacing: 14) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Ready to Assign").font(.caption).foregroundStyle(.secondary)
@@ -434,20 +446,47 @@ private struct HeaderBar: View {
                     .popover(isPresented: $moving, arrowEdge: .bottom, content: movePopover)
             }
             Spacer()
-            stat("Left Over from Last Month", month.leftOverFromLastMonth)
-            stat("Income", month.income)
-            stat("Assigned", month.assigned)
-            stat("Activity", month.activity)
-            stat("Assigned in Future", month.assignedInFuture)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
     }
+}
+
+/// The month's totals, in a sidebar on the right of the Plan page.
+private struct MonthSidebar: View {
+    let month: MonthBudget
+    let title: String
+    let currencyCode: String
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title)
+                    .font(.headline)
+                    .padding(.bottom, 8)
+                stat("Left Over from Last Month", month.leftOverFromLastMonth)
+                stat("Income", month.income)
+                stat("Assigned", month.assigned)
+                stat("Activity", month.activity)
+                stat("Assigned in Future", month.assignedInFuture)
+            }
+            .padding(16)
+        }
+        .frame(width: Self.width)
+        .background(.background.secondary)
+    }
+
+    static let width: CGFloat = 230
 
     private func stat(_ title: String, _ value: Int) -> some View {
-        VStack(alignment: .trailing, spacing: 2) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
-            Text(Money.format(value, currencyCode: currencyCode, narrow: true)).monospacedDigit()
+        VStack(spacing: 0) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title).font(.callout).foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                Text(Money.format(value, currencyCode: currencyCode, narrow: true)).monospacedDigit()
+            }
+            .padding(.vertical, 7)
+            Divider()
         }
     }
 }
