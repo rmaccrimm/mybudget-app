@@ -12,6 +12,10 @@ struct PlanBudgetView: View {
     @State private var showingMonthPicker = false
     @State private var loadError: String?
     @State private var actionError: String?
+    /// Where the Move Money popover is open: `Category.readyToAssign` for the
+    /// header, or a category whose Available was clicked.
+    @State private var moveSource: Category.ID?
+    @State private var autoAssign: AutoAssignRequest?
 
     private var currency: String { plan.currencyCode }
 
@@ -22,7 +26,14 @@ struct PlanBudgetView: View {
     var body: some View {
         VStack(spacing: 0) {
             if let month = plan.month {
-                HeaderBar(month: month, currencyCode: currency)
+                HeaderBar(
+                    month: month,
+                    currencyCode: currency,
+                    moving: movingBinding(Category.readyToAssign),
+                    movePopover: { movePopover(from: Category.readyToAssign) },
+                    onManual: { moveSource = Category.readyToAssign },
+                    onAutomatic: showAutoAssign
+                )
                 Divider()
             }
             if let loadError {
@@ -90,6 +101,10 @@ struct PlanBudgetView: View {
         .sheet(item: $deleting) { category in
             DeleteCategorySheet(plan: plan, category: category)
         }
+        .sheet(item: $autoAssign) { request in
+            AutoAssignSheet(plan: plan, request: request)
+        }
+        .onChange(of: plan.selectedMonth) { moveSource = nil }
         .onChange(of: plan.categoryGroups) {
             // The selected category was deleted.
             if let id = selectedCategoryID, plan.categoriesByID[id] == nil {
@@ -103,6 +118,31 @@ struct PlanBudgetView: View {
         } message: {
             Text(actionError ?? "")
         }
+    }
+
+    private func movingBinding(_ id: Category.ID) -> Binding<Bool> {
+        Binding(
+            get: { moveSource == id },
+            set: { if !$0, moveSource == id { moveSource = nil } }
+        )
+    }
+
+    private func movePopover(from source: Category.ID) -> MoveMoneyPopover {
+        MoveMoneyPopover(plan: plan, groups: visibleGroups, from: source) {
+            moveSource = nil
+        }
+    }
+
+    /// Fills underfunded targets in page order, the order the user sees.
+    private func showAutoAssign() {
+        guard let month = plan.month else { return }
+        let underfunded = visibleGroups
+            .flatMap { $0.categories.filter { !$0.hidden } }
+            .map { (categoryID: $0.id, underfunded: month.entry(for: $0.id)?.underfunded) }
+        autoAssign = AutoAssignRequest(
+            month: plan.selectedMonth,
+            plan: AutoAssignPlan(underfunded: underfunded, readyToAssign: month.readyToAssign)
+        )
     }
 
     private func addCategory() {
@@ -145,7 +185,10 @@ struct PlanBudgetView: View {
                                 onTarget: { targetEditor = category },
                                 onEdit: { categoryEditor = .edit(category) },
                                 onDelete: { deleting = category },
-                                onAssign: { amount in assign(amount, to: category) }
+                                onAssign: { amount in assign(amount, to: category) },
+                                moving: movingBinding(category.id),
+                                movePopover: { movePopover(from: category.id) },
+                                onMove: { moveSource = category.id }
                             )
                             Divider()
                         }
@@ -248,6 +291,10 @@ private struct CategoryRow: View {
     var onEdit: () -> Void
     var onDelete: () -> Void
     var onAssign: (Int) -> Void
+    @Binding var moving: Bool
+    var movePopover: () -> MoveMoneyPopover
+    /// Opens Move Money from this category; offered while it has money.
+    var onMove: () -> Void
 
     private var isPayment: Bool { category.paymentAccountId != nil }
 
@@ -285,9 +332,7 @@ private struct CategoryRow: View {
                 Text(Money.format(entry.activity, currencyCode: currencyCode, narrow: true))
                     .monospacedDigit()
                     .frame(width: Column.amount, alignment: .trailing)
-                Text(Money.format(entry.available, currencyCode: currencyCode, narrow: true))
-                    .monospacedDigit()
-                    .foregroundStyle(entry.available < 0 ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
+                available(entry.available)
                     .frame(width: Column.amount, alignment: .trailing)
             } else {
                 Spacer().frame(width: Column.amount * 3 + 24)
@@ -306,6 +351,27 @@ private struct CategoryRow: View {
                 Divider()
                 Button("Delete Category…", role: .destructive, action: onDelete)
             }
+        }
+    }
+}
+
+private extension CategoryRow {
+    /// A positive amount is a button that opens Move Money; others are text.
+    @ViewBuilder
+    func available(_ amount: Int) -> some View {
+        let text = Text(Money.format(amount, currencyCode: currencyCode, narrow: true)).monospacedDigit()
+        if amount > 0 {
+            Button(action: onMove) {
+                text
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 1)
+                    .background(Capsule().fill(.green.opacity(moving ? 0.35 : 0.18)))
+            }
+            .buttonStyle(.plain)
+            .help("Move money from \(category.name)")
+            .popover(isPresented: $moving, arrowEdge: .bottom, content: movePopover)
+        } else {
+            text.foregroundStyle(amount < 0 ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
         }
     }
 }
@@ -348,15 +414,24 @@ private struct AssignedField: View {
 private struct HeaderBar: View {
     let month: MonthBudget
     let currencyCode: String
+    @Binding var moving: Bool
+    var movePopover: () -> MoveMoneyPopover
+    var onManual: () -> Void
+    var onAutomatic: () -> Void
 
     var body: some View {
         HStack(alignment: .top, spacing: 24) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Ready to Assign").font(.caption).foregroundStyle(.secondary)
-                Text(Money.format(month.readyToAssign, currencyCode: currencyCode, narrow: true))
-                    .font(.title2.weight(.semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(month.readyToAssign < 0 ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
+            HStack(spacing: 14) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Ready to Assign").font(.caption).foregroundStyle(.secondary)
+                    Text(Money.format(month.readyToAssign, currencyCode: currencyCode, narrow: true))
+                        .font(.title2.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(month.readyToAssign < 0 ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
+                }
+                AssignMenu(onManual: onManual, onAutomatic: onAutomatic)
+                    .help("Move money from Ready to Assign, or fill underfunded targets")
+                    .popover(isPresented: $moving, arrowEdge: .bottom, content: movePopover)
             }
             Spacer()
             stat("Left Over from Last Month", month.leftOverFromLastMonth)
@@ -374,5 +449,38 @@ private struct HeaderBar: View {
             Text(title).font(.caption).foregroundStyle(.secondary)
             Text(Money.format(value, currencyCode: currencyCode, narrow: true)).monospacedDigit()
         }
+    }
+}
+
+/// The Assign menu, drawn like the toolbar's month button: an outlined
+/// capsule on a background that blends with the bar, with no arrow.
+private struct AssignMenu: View {
+    var onManual: () -> Void
+    var onAutomatic: () -> Void
+
+    @State private var hovering = false
+
+    var body: some View {
+        Menu {
+            Button("Manual…", action: onManual)
+            Button("Automatic…", action: onAutomatic)
+        } label: {
+            Text("Assign")
+                .font(.title3.weight(.medium))
+                .padding(.horizontal, 14)
+                .padding(.vertical, 5)
+                .background {
+                    Capsule().fill(.primary.opacity(hovering ? 0.08 : 0.03))
+                }
+                .overlay {
+                    Capsule().strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1)
+                }
+                .contentShape(Capsule())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .onHover { hovering = $0 }
     }
 }

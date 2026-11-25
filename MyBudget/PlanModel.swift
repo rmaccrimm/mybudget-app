@@ -273,6 +273,58 @@ final class PlanModel {
         try await reloadAfterBudgetChange()
     }
 
+    /// Moves money in `month` between Ready to Assign and categories. It
+    /// reads the month again first, so the check and the new `assigned`
+    /// amounts don't rest on a stale copy. If the second change fails, the
+    /// first is undone.
+    func move(_ move: MoneyMove, in month: BudgetMonth) async throws {
+        let current = try await client.month(planID: plan.id, month: month)
+        if let problem = move.problem(in: current) {
+            throw AssignError.moveNoLongerFits(problem)
+        }
+        var done: [AssignedChange] = []
+        do {
+            for change in move.changes(in: current) {
+                _ = try await client.setAssigned(
+                    planID: plan.id, month: month, categoryID: change.categoryID, assigned: change.new
+                )
+                done.append(change)
+            }
+        } catch {
+            for change in done.reversed() {
+                _ = try? await client.setAssigned(
+                    planID: plan.id, month: month, categoryID: change.categoryID, assigned: change.old
+                )
+            }
+            try? await reloadAfterBudgetChange()
+            throw error
+        }
+        try await reloadAfterBudgetChange()
+    }
+
+    /// Adds each of the plan's amounts to its category's `assigned` in
+    /// `month`. It stops at the first failure, keeping what was assigned,
+    /// since each assignment stands on its own.
+    func autoAssign(_ autoPlan: AutoAssignPlan, in month: BudgetMonth) async throws {
+        let current = try await client.month(planID: plan.id, month: month)
+        guard current.readyToAssign >= autoPlan.total else {
+            throw AssignError.readyToAssignChanged
+        }
+        do {
+            for assignment in autoPlan.assignments {
+                guard let entry = current.entry(for: assignment.categoryID) else { continue }
+                _ = try await client.setAssigned(
+                    planID: plan.id, month: month, categoryID: assignment.categoryID,
+                    assigned: entry.assigned + assignment.amount
+                )
+            }
+        } catch {
+            try? await reloadAfterBudgetChange()
+            throw error
+        }
+        try await reloadAfterBudgetChange()
+    }
+
     /// Sets or, with `nil`, removes a category's target (SPEC 18.4).
     func setTarget(_ target: TargetInput?, categoryID: Category.ID) async throws {
         _ = try await client.setTarget(planID: plan.id, categoryID: categoryID, target)
@@ -302,6 +354,23 @@ final class PlanModel {
     /// one, as YNAB does.
     func lastCategory(forPayee id: Payee.ID) -> Category.ID? {
         transactions.last { $0.payeeId == id && $0.categoryId != nil }?.categoryId
+    }
+}
+
+/// Assigning that the month changed under.
+enum AssignError: LocalizedError {
+    case moveNoLongerFits(MoneyMove.Problem)
+    case readyToAssignChanged
+
+    var errorDescription: String? {
+        switch self {
+        case .moveNoLongerFits(.exceeds):
+            "The month changed: the source no longer has that much. Check the amounts and try again."
+        case .moveNoLongerFits:
+            "The month changed. Check the categories and try again."
+        case .readyToAssignChanged:
+            "Ready to Assign is now less than the preview assigns. Close it and assign automatically again."
+        }
     }
 }
 
