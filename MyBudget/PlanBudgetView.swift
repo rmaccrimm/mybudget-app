@@ -539,3 +539,61 @@ private struct AssignMenu: View {
         .onHover { hovering = $0 }
     }
 }
+
+// MARK: - Previews
+
+/// Sample rows for each kind of Available amount: money left, nothing,
+/// cash overspending, credit overspending and both.
+private struct OverspendingPreview: View {
+    private let plan = PlanModel(
+        plan: Plan(id: "PREVIEW", name: "Preview", currencyCode: "USD"),
+        client: APIClient(baseURL: URL(string: "http://127.0.0.1:1")!)
+    )
+
+    private static let rows: [(name: String, payment: Bool, entry: MonthCategory)] = [
+        ("Visa", true, entry(assigned: 200_000, activity: 100_000, available: 300_000)),
+        ("Rent", false, entry(assigned: 1_200_000, activity: 0, available: 1_200_000)),
+        ("Savings", false, entry(assigned: 0, activity: 0, available: 0)),
+        ("Dining Out", false, entry(assigned: 50_000, activity: -80_000, available: -30_000, cash: 30_000)),
+        ("Groceries", false, entry(assigned: 300_000, activity: -350_000, available: -50_000, credit: 50_000)),
+        ("Gas", false, entry(assigned: 50_000, activity: -120_000, available: -70_000, cash: 30_000, credit: 40_000)),
+    ]
+
+    private static func entry(
+        assigned: Int, activity: Int, available: Int, cash: Int = 0, credit: Int = 0
+    ) -> MonthCategory {
+        MonthCategory(categoryId: "", assigned: assigned, activity: activity, available: available,
+                      cashOverspending: cash, creditOverspending: credit)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ColumnHeader()
+            Divider()
+            ForEach(Self.rows, id: \.name) { row in
+                CategoryRow(
+                    category: Category(id: row.name, groupId: "GROUP", name: row.name, hidden: false,
+                                       note: nil, paymentAccountId: row.payment ? "VISA" : nil),
+                    entry: row.entry,
+                    currencyCode: "USD",
+                    selected: false,
+                    onSelect: {}, onTarget: {}, onEdit: {}, onDelete: {}, onAssign: { _ in },
+                    moving: .constant(false),
+                    movePopover: { MoveMoneyPopover(plan: plan, groups: [], from: row.name, onDone: {}) },
+                    onMove: {}
+                )
+                Divider()
+            }
+        }
+        .frame(width: 720)
+        .padding(.vertical, 8)
+    }
+}
+
+#Preview("Overspending, light") {
+    OverspendingPreview().preferredColorScheme(.light)
+}
+
+#Preview("Overspending, dark") {
+    OverspendingPreview().preferredColorScheme(.dark)
+}
