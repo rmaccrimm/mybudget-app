@@ -235,3 +235,42 @@ extension MonthCategory {
         return .underfunded(text)
     }
 }
+
+extension MonthCategory {
+    /// How a category is overspent (SPEC 11.5, 12.3). Cash overspending comes
+    /// out of next month's Ready to Assign; credit overspending is new card
+    /// debt and doesn't.
+    enum Overspending: Equatable {
+        case none
+        case cash(Int)
+        case credit(Int)
+        case mixed(cash: Int, credit: Int)
+
+        /// The tooltip for an overspent Available amount; `nil` for `.none`.
+        func help(currencyCode: String, locale: Locale = .current) -> String? {
+            func money(_ amount: Int) -> String {
+                Money.format(amount, currencyCode: currencyCode, locale: locale, narrow: true)
+            }
+            switch self {
+            case .none:
+                return nil
+            case .cash(let cash):
+                return "Overspent \(money(cash)). This comes out of next month's Ready to Assign."
+            case .credit(let credit):
+                return "Overspent \(money(credit)) on credit. This is new card debt and won't come out of Ready to Assign."
+            case .mixed(let cash, let credit):
+                return "Overspent \(money(cash + credit)): \(money(cash)) in cash comes out of next month's "
+                    + "Ready to Assign, and \(money(credit)) on credit is new card debt."
+            }
+        }
+    }
+
+    var overspending: Overspending {
+        switch (cashOverspending > 0, creditOverspending > 0) {
+        case (false, false): .none
+        case (true, false): .cash(cashOverspending)
+        case (false, true): .credit(creditOverspending)
+        case (true, true): .mixed(cash: cashOverspending, credit: creditOverspending)
+        }
+    }
+}

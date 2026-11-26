@@ -344,7 +344,7 @@ private struct CategoryRow: View {
                 Text(Money.format(entry.activity, currencyCode: currencyCode, narrow: true))
                     .monospacedDigit()
                     .frame(width: Column.amount, alignment: .trailing)
-                available(entry.available)
+                available(entry)
                     .frame(width: Column.amount, alignment: .trailing)
             } else {
                 Spacer().frame(width: Column.amount * 3 + Column.spacing * 2)
@@ -368,23 +368,39 @@ private struct CategoryRow: View {
 }
 
 private extension CategoryRow {
-    /// A positive amount is a button that opens Move Money; others are text.
+    /// A positive amount is a button that opens Move Money. Overspending is a
+    /// red pill when any of it is cash, since that comes out of Ready to
+    /// Assign, and an orange one with a card when it's all on credit.
     @ViewBuilder
-    func available(_ amount: Int) -> some View {
+    func available(_ entry: MonthCategory) -> some View {
+        let amount = entry.available
         let text = Text(Money.format(amount, currencyCode: currencyCode, narrow: true)).monospacedDigit()
+        let overspending = entry.overspending
         if amount > 0 {
             Button(action: onMove) {
-                text
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 1)
-                    .background(Capsule().fill(.green.opacity(moving ? 0.35 : 0.18)))
+                pill(text, fill: .green, opacity: moving ? 0.35 : 0.18)
             }
             .buttonStyle(.plain)
             .help("Move money from \(category.name)")
             .popover(isPresented: $moving, arrowEdge: .bottom, content: movePopover)
+        } else if case .credit = overspending {
+            pill(Text("\(Image(systemName: "creditcard")) \(text)"), fill: .orange)
+                .foregroundStyle(.orange)
+                .help(overspending.help(currencyCode: currencyCode) ?? "")
+        } else if overspending != .none {
+            pill(text, fill: .red)
+                .foregroundStyle(.red)
+                .help(overspending.help(currencyCode: currencyCode) ?? "")
         } else {
             text.foregroundStyle(amount < 0 ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
         }
+    }
+
+    func pill(_ text: Text, fill: Color, opacity: Double = 0.18) -> some View {
+        text
+            .padding(.horizontal, 7)
+            .padding(.vertical, 1)
+            .background(Capsule().fill(fill.opacity(opacity)))
     }
 }
 

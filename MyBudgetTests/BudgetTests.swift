@@ -43,6 +43,43 @@ struct BudgetTests {
         #expect(month.entry(for: "DINING_ID")?.targetStatus(currencyCode: "USD") == nil)
     }
 
+    private static func overspent(available: Int, cash: Int, credit: Int) -> MonthCategory {
+        MonthCategory(categoryId: "ID", assigned: 0, activity: available, available: available,
+                      cashOverspending: cash, creditOverspending: credit)
+    }
+
+    @Test func overspendingTellsCashFromCredit() {
+        let us = Locale(identifier: "en_US")
+
+        let funded = Self.overspent(available: 10_000, cash: 0, credit: 0)
+        #expect(funded.overspending == .none)
+        #expect(funded.overspending.help(currencyCode: "USD", locale: us) == nil)
+        #expect(Self.overspent(available: 0, cash: 0, credit: 0).overspending == .none)
+
+        let cash = Self.overspent(available: -30_000, cash: 30_000, credit: 0)
+        #expect(cash.overspending == .cash(30_000))
+        #expect(cash.overspending.help(currencyCode: "USD", locale: us)
+                == "Overspent $30.00. This comes out of next month's Ready to Assign.")
+
+        let credit = Self.overspent(available: -50_000, cash: 0, credit: 50_000)
+        #expect(credit.overspending == .credit(50_000))
+        #expect(credit.overspending.help(currencyCode: "USD", locale: us)
+                == "Overspent $50.00 on credit. This is new card debt and won't come out of Ready to Assign.")
+
+        let mixed = Self.overspent(available: -70_000, cash: 30_000, credit: 40_000)
+        #expect(mixed.overspending == .mixed(cash: 30_000, credit: 40_000))
+        #expect(mixed.overspending.help(currencyCode: "USD", locale: us)
+                == "Overspent $70.00: $30.00 in cash comes out of next month's Ready to Assign, "
+                + "and $40.00 on credit is new card debt.")
+
+        // A payment category never has credit overspending (SPEC 12.1), so
+        // its overspending is all cash.
+        let payment = Self.overspent(available: -25_000, cash: 25_000, credit: 0)
+        #expect(payment.overspending == .cash(25_000))
+        #expect(payment.overspending.help(currencyCode: "USD", locale: us)
+                == "Overspent $25.00. This comes out of next month's Ready to Assign.")
+    }
+
     @Test func removingATargetSendsAnExplicitNull() throws {
         let data = try APIClient.encoder.encode(TargetPatch(target: nil))
         #expect(String(decoding: data, as: UTF8.self) == #"{"target":null}"#)
