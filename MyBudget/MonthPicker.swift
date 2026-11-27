@@ -2,7 +2,7 @@ import SwiftUI
 
 /// A calendar of months, a year at a time, for the Plan page's month. Months
 /// outside `range` are shown but can't be chosen. The current month has an
-/// outline and the selected month is filled.
+/// outline and the selected month is filled. 
 struct MonthPicker: View {
     let selection: BudgetMonth
     let range: ClosedRange<BudgetMonth>

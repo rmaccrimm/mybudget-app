@@ -26,6 +26,16 @@ struct PlanView: View {
                 RegisterView(plan: plan, accountID: selectedAccountID, editor: $editor)
             }
         }
+        // The month's totals, beside the Plan page, in an inspector so the
+        // toolbar stops where they start.
+        .inspector(isPresented: .constant(isPlanPage)) {
+            Group {
+                if let month = plan.month {
+                    MonthSidebar(month: month, title: plan.selectedMonth.title, currencyCode: plan.currencyCode)
+                }
+            }
+            .inspectorColumnWidth(min: 230, ideal: 230, max: 320)
+        }
         .navigationTitle(plan.plan.name)
         .navigationSubtitle(subtitle)
         .sheet(isPresented: $addingAccount) {
@@ -48,6 +58,8 @@ struct PlanView: View {
             }
         }
     }
+
+    private var isPlanPage: Bool { selection == .plan || selection == nil }
 
     private var selectedAccountID: Account.ID? {
         if case .account(let id) = selection { id } else { nil }

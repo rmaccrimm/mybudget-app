@@ -27,6 +27,7 @@ struct RegisterView: View {
                 } label: {
                     Label("Import File", systemImage: "square.and.arrow.down")
                         .labelStyle(.titleAndIcon)
+                        .brightToolbarLabel()
                 }
                 .help("Import an OFX or QFX file from your bank")
                 .disabled(plan.accounts.isEmpty)
@@ -36,6 +37,7 @@ struct RegisterView: View {
                 } label: {
                     Label("Add Transaction", systemImage: "plus")
                         .labelStyle(.titleAndIcon)
+                        .brightToolbarLabel()
                 }
                 .help("Add Transaction (⌘N)")
                 .disabled(plan.accounts.isEmpty)

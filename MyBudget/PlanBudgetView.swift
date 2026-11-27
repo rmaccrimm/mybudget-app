@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// The Plan page: each category's target, assigned, activity and available
-/// for the selected month, under Ready to Assign, with the month's other
-/// totals in a sidebar on the right.
+/// for the selected month, under Ready to Assign. `PlanView` shows the
+/// month's other totals beside it, in an inspector.
 struct PlanBudgetView: View {
     let plan: PlanModel
 
@@ -25,90 +25,84 @@ struct PlanBudgetView: View {
     private var navigable: ClosedRange<BudgetMonth> { BudgetMonth.navigableMonths() }
 
     var body: some View {
-        HStack(spacing: 0) {
-            main
-            if let month = plan.month {
-                Divider()
-                MonthSidebar(month: month, title: plan.selectedMonth.title, currencyCode: currency)
-            }
-        }
-        .toolbar {
-            ToolbarItemGroup(placement: .navigation) {
-                Button {
-                    plan.selectMonth(plan.selectedMonth.adding(months: -1))
-                } label: {
-                    Image(systemName: "chevron.left")
-                }
-                .disabled(plan.selectedMonth <= navigable.lowerBound)
-                .help("Previous Month")
-
-                Button {
-                    showingMonthPicker = true
-                } label: {
-                    Text(plan.selectedMonth.title)
-                        .font(.headline)
-                        .monospacedDigit()
-                        .frame(minWidth: 130)
-                }
-                .help("Choose a month")
-                .popover(isPresented: $showingMonthPicker, arrowEdge: .bottom) {
-                    MonthPicker(selection: plan.selectedMonth, range: navigable) { month in
-                        plan.selectMonth(month)
-                        showingMonthPicker = false
+        main
+            .toolbar {
+                ToolbarItemGroup(placement: .principal) {
+                    Button {
+                        plan.selectMonth(plan.selectedMonth.adding(months: -1))
+                    } label: {
+                        Image(systemName: "chevron.left").brightToolbarLabel()
                     }
-                }
+                    .disabled(plan.selectedMonth <= navigable.lowerBound)
+                    .help("Previous Month")
 
-                Button {
-                    plan.selectMonth(plan.selectedMonth.adding(months: 1))
-                } label: {
-                    Image(systemName: "chevron.right")
-                }
-                .disabled(plan.selectedMonth >= navigable.upperBound)
-                .help("Next Month")
+                    Button {
+                        showingMonthPicker = true
+                    } label: {
+                        Text(plan.selectedMonth.title)
+                            .font(.headline)
+                            .monospacedDigit()
+                            .frame(minWidth: 130)
+                            .brightToolbarLabel()
+                    }
+                    .help("Choose a month")
+                    .popover(isPresented: $showingMonthPicker, arrowEdge: .bottom) {
+                        MonthPicker(selection: plan.selectedMonth, range: navigable) { month in
+                            plan.selectMonth(month)
+                            showingMonthPicker = false
+                        }
+                    }
 
-                Button("Today") { plan.selectMonth(.current()) }
-                    .help("Go to the current month")
-            }
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button("New Category", action: addCategory)
-                    .help("Add a category")
-
-                Button {
-                    targetEditor = selectedCategory
-                } label: {
-                    Text("Set Target")
+                    Button {
+                        plan.selectMonth(plan.selectedMonth.adding(months: 1))
+                    } label: {
+                        Image(systemName: "chevron.right").brightToolbarLabel()
+                    }
+                    .disabled(plan.selectedMonth >= navigable.upperBound)
+                    .help("Next Month")
                 }
-                .disabled(selectedCategory == nil || selectedCategory?.paymentAccountId != nil)
-                .help("Set or remove the selected category's target")
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Button(action: addCategory) {
+                        Text("New Category").brightToolbarLabel()
+                    }
+                        .help("Add a category")
+
+                    Button {
+                        targetEditor = selectedCategory
+                    } label: {
+                        Text("Set Target").brightToolbarLabel()
+                    }
+                    .disabled(selectedCategory == nil || selectedCategory?.paymentAccountId != nil)
+                    .help("Set or remove the selected category's target")
+                }
             }
-        }
-        .task(id: plan.selectedMonth) { await load() }
-        .sheet(item: $targetEditor) { category in
-            TargetSheet(plan: plan, category: category)
-        }
-        .sheet(item: $categoryEditor) { editor in
-            CategorySheet(plan: plan, editor: editor)
-        }
-        .sheet(item: $deleting) { category in
-            DeleteCategorySheet(plan: plan, category: category)
-        }
-        .sheet(item: $autoAssign) { request in
-            AutoAssignSheet(plan: plan, request: request)
-        }
-        .onChange(of: plan.selectedMonth) { moveSource = nil }
-        .onChange(of: plan.categoryGroups) {
-            // The selected category was deleted.
-            if let id = selectedCategoryID, plan.categoriesByID[id] == nil {
-                selectedCategoryID = nil
+            .task(id: plan.selectedMonth) { await load() }
+            .sheet(item: $targetEditor) { category in
+                TargetSheet(plan: plan, category: category)
             }
-        }
-        .alert(
-            "Couldn't Change the Plan",
-            isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })
-        ) {
-        } message: {
-            Text(actionError ?? "")
-        }
+            .sheet(item: $categoryEditor) { editor in
+                CategorySheet(plan: plan, editor: editor)
+            }
+            .sheet(item: $deleting) { category in
+                DeleteCategorySheet(plan: plan, category: category)
+            }
+            .sheet(item: $autoAssign) { request in
+                AutoAssignSheet(plan: plan, request: request)
+            }
+            .onChange(of: plan.selectedMonth) { moveSource = nil }
+            .onChange(of: plan.categoryGroups) {
+                // The selected category was deleted.
+                if let id = selectedCategoryID, plan.categoriesByID[id] == nil {
+                    selectedCategoryID = nil
+                }
+            }
+            .alert(
+                "Couldn't Change the Plan",
+                isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })
+            ) {
+            } message: {
+                Text(actionError ?? "")
+            }
     }
 
     /// Ready to Assign above the grid.
@@ -468,8 +462,8 @@ private struct HeaderBar: View {
     }
 }
 
-/// The month's totals, in a sidebar on the right of the Plan page.
-private struct MonthSidebar: View {
+/// The month's totals, in the Plan page's inspector on the right.
+struct MonthSidebar: View {
     let month: MonthBudget
     let title: String
     let currencyCode: String
@@ -488,11 +482,7 @@ private struct MonthSidebar: View {
             }
             .padding(16)
         }
-        .frame(width: Self.width)
-        .background(.background.secondary)
     }
-
-    static let width: CGFloat = 230
 
     private func stat(_ title: String, _ value: Int) -> some View {
         VStack(spacing: 0) {
@@ -507,13 +497,16 @@ private struct MonthSidebar: View {
     }
 }
 
-/// The Assign menu, drawn like the toolbar's month button: an outlined
-/// capsule on a background that blends with the bar, with no arrow.
+/// The Assign menu: a rounded rectangle shaped like the toolbar's buttons,
+/// filled with the accent color like the month picker's selected month, with
+/// no arrow.
 private struct AssignMenu: View {
     var onManual: () -> Void
     var onAutomatic: () -> Void
 
     @State private var hovering = false
+
+    private static let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
 
     var body: some View {
         Menu {
@@ -522,15 +515,13 @@ private struct AssignMenu: View {
         } label: {
             Text("Assign")
                 .font(.title3.weight(.medium))
+                .foregroundStyle(.white)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 5)
                 .background {
-                    Capsule().fill(.primary.opacity(hovering ? 0.08 : 0.03))
+                    Self.shape.fill(Color.accentColor.opacity(hovering ? 0.85 : 1))
                 }
-                .overlay {
-                    Capsule().strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1)
-                }
-                .contentShape(Capsule())
+                .contentShape(Self.shape)
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
