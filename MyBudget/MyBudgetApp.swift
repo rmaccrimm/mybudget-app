@@ -11,6 +11,10 @@ struct MyBudgetApp: App {
         }
         .defaultSize(width: 1160, height: 680)
         .commands { PlanCommands(app: appDelegate.model) }
+
+        Settings {
+            SettingsView()
+        }
     }
 }
 
@@ -21,6 +25,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = AppModel()
 
     func applicationWillFinishLaunching(_ notification: Notification) {
+        Appearance.saved().apply()
+
         // When the app only hosts the unit tests, the tests start their own
         // servers, and XCTest ends the app without applicationWillTerminate.
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
