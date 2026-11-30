@@ -29,6 +29,10 @@ struct BudgetTests {
         #expect(month.readyToAssign == 200_000)
         #expect(month.assignedInFuture == 1_200_000)
         #expect(month.categories.count == 2)
+        // SPEC 16.3: Uncategorized's entry has no category id.
+        #expect(month.uncategorized != nil)
+        #expect(month.uncategorized?.categoryId == nil)
+        #expect(month.uncategorizedToShow == nil)
         let groceries = try #require(month.entry(for: "GROCERIES_ID"))
         #expect(groceries.target?.type == .refill)
         #expect(groceries.target?.byDate == 15)

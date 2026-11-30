@@ -134,7 +134,7 @@ struct PlanBudgetView: View {
     }
 
     private func movePopover(from source: Category.ID) -> MoveMoneyPopover {
-        MoveMoneyPopover(plan: plan, groups: visibleGroups, from: source) {
+        MoveMoneyPopover(plan: plan, groups: plan.visibleCategoryGroups, from: source) {
             moveSource = nil
         }
     }
@@ -142,8 +142,8 @@ struct PlanBudgetView: View {
     /// Fills underfunded targets in page order, the order the user sees.
     private func showAutoAssign() {
         guard let month = plan.month else { return }
-        let underfunded = visibleGroups
-            .flatMap { $0.categories.filter { !$0.hidden } }
+        let underfunded = plan.visibleCategoryGroups
+            .flatMap(\.categories)
             .map { (categoryID: $0.id, underfunded: month.entry(for: $0.id)?.underfunded) }
         autoAssign = AutoAssignRequest(
             month: plan.selectedMonth,
@@ -170,16 +170,16 @@ struct PlanBudgetView: View {
         }
     }
 
-    private var visibleGroups: [CategoryGroup] {
-        plan.categoryGroups.filter { !$0.hidden && !$0.categories.filter { !$0.hidden }.isEmpty }
-    }
-
     private var table: some View {
         ScrollView {
             LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
                 ColumnHeader()
-                ForEach(visibleGroups) { group in
-                    let categories = group.categories.filter { !$0.hidden }
+                if let uncategorized = plan.month?.uncategorizedToShow {
+                    UncategorizedRow(entry: uncategorized, currencyCode: currency)
+                    Divider()
+                }
+                ForEach(plan.visibleCategoryGroups) { group in
+                    let categories = group.categories
                     Section {
                         ForEach(categories) { category in
                             CategoryRow(
@@ -362,21 +362,38 @@ private struct CategoryRow: View {
 }
 
 private extension CategoryRow {
-    /// A positive amount is a button that opens Move Money. Overspending is a
-    /// red pill when any of it is cash, since that comes out of Ready to
-    /// Assign, and an orange one with a card when it's all on credit.
+    /// A positive amount is a button that opens Move Money.
     @ViewBuilder
     func available(_ entry: MonthCategory) -> some View {
-        let amount = entry.available
-        let text = Text(Money.format(amount, currencyCode: currencyCode, narrow: true)).monospacedDigit()
-        let overspending = entry.overspending
-        if amount > 0 {
+        if entry.available > 0 {
             Button(action: onMove) {
-                pill(text, fill: .green, opacity: moving ? 0.35 : 0.18)
+                AvailablePill(entry: entry, currencyCode: currencyCode, emphasized: moving)
             }
             .buttonStyle(.plain)
             .help("Move money from \(category.name)")
             .popover(isPresented: $moving, arrowEdge: .bottom, content: movePopover)
+        } else {
+            AvailablePill(entry: entry, currencyCode: currencyCode)
+        }
+    }
+}
+
+/// An Available amount as the Plan page shows it. Money left is a green
+/// pill. Overspending is a red pill when any of it is cash, since that comes
+/// out of Ready to Assign, and an orange one with a card when it's all on
+/// credit. Anything else is plain text.
+struct AvailablePill: View {
+    let entry: MonthCategory
+    let currencyCode: String
+    /// A stronger green, as while Move Money is open from it.
+    var emphasized = false
+
+    var body: some View {
+        let amount = entry.available
+        let text = Text(Money.format(amount, currencyCode: currencyCode, narrow: true)).monospacedDigit()
+        let overspending = entry.overspending
+        if amount > 0 {
+            pill(text, fill: .green, opacity: emphasized ? 0.35 : 0.18)
         } else if case .credit = overspending {
             pill(Text("\(Image(systemName: "creditcard")) \(text)"), fill: .orange)
                 .foregroundStyle(.orange)
@@ -390,11 +407,38 @@ private extension CategoryRow {
         }
     }
 
-    func pill(_ text: Text, fill: Color, opacity: Double = 0.18) -> some View {
+    private func pill(_ text: Text, fill: Color, opacity: Double = 0.18) -> some View {
         text
             .padding(.horizontal, 7)
             .padding(.vertical, 1)
             .background(Capsule().fill(fill.opacity(opacity)))
+    }
+}
+
+/// Transactions with no category, as one more row above the groups (SPEC
+/// 16.3). Nothing can be assigned to it (SPEC 16.2), so it has no target or
+/// Assigned amount, and no Move Money.
+private struct UncategorizedRow: View {
+    let entry: MonthCategory
+    let currencyCode: String
+
+    var body: some View {
+        HStack(spacing: Column.spacing) {
+            Label("Uncategorized", systemImage: "exclamationmark.triangle.fill")
+                .labelStyle(.titleAndIcon)
+                .foregroundStyle(.yellow)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Spacer().frame(width: Column.target + Column.spacing + Column.amount)
+            Text(Money.format(entry.activity, currencyCode: currencyCode, narrow: true))
+                .monospacedDigit()
+                .frame(width: Column.amount, alignment: .trailing)
+            AvailablePill(entry: entry, currencyCode: currencyCode)
+                .frame(width: Column.amount, alignment: .trailing)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 5)
+        .help("Transactions with no category. Choose one in the Category column of an account's register.")
     }
 }
 

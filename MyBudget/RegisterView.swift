@@ -14,6 +14,12 @@ struct RegisterView: View {
     @State private var actionError: String?
     @State private var choosingFile = false
     @State private var importing: ImportRequest?
+    /// The transaction whose Category cell shows the category picker.
+    @State private var picking: Transaction.ID?
+    /// The New Category sheet the picker opened.
+    @State private var newCategory: NewCategoryRequest?
+    /// Lists only the transactions that need a category.
+    @State private var onlyUncategorized = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -23,6 +29,10 @@ struct RegisterView: View {
                 PendingBanner(items: waiting) {
                     importing = ImportRequest(source: .pending(waiting[0]))
                 }
+                Divider()
+            }
+            if uncategorizedCount > 0 {
+                NeedsCategoryBar(count: uncategorizedCount, showingOnly: $onlyUncategorized)
                 Divider()
             }
             table
@@ -59,9 +69,20 @@ struct RegisterView: View {
         .sheet(item: $importing) { request in
             ImportSheet(plan: plan, request: request, suggestedAccountID: accountID, inbox: inbox)
         }
-        .onChange(of: accountID) { selection = [] }
+        .sheet(item: $newCategory) { request in
+            CategorySheet(plan: plan, editor: .add(defaultGroup: request.defaultGroup)) { category in
+                choose(category.id, from: request.transaction, advancing: false)
+            }
+        }
+        .onChange(of: accountID) {
+            selection = []
+            picking = nil
+        }
         .onChange(of: plan.transactions) {
             selection.formIntersection(plan.transactions.map(\.id))
+        }
+        .onChange(of: uncategorizedCount) {
+            if uncategorizedCount == 0 { onlyUncategorized = false }
         }
         .confirmationDialog(
             deletingTitle,
@@ -87,6 +108,16 @@ struct RegisterView: View {
     }
 
     private var table: some View {
+        ScrollViewReader { proxy in
+            transactionTable
+                // The next transaction the picker moves to may be off screen.
+                .onChange(of: picking) {
+                    if let picking { proxy.scrollTo(picking) }
+                }
+        }
+    }
+
+    private var transactionTable: some View {
         Table(rows, selection: $selection) {
             TableColumn("") { transaction in
                 FlagMark(color: transaction.flagColor)
@@ -111,9 +142,14 @@ struct RegisterView: View {
             .width(min: 80, ideal: 110)
 
             TableColumn("Category") { transaction in
-                CategoryCell(plan: plan, transaction: transaction)
+                CategoryCell(
+                    plan: plan,
+                    transaction: transaction,
+                    picking: pickingBinding(transaction.id),
+                    picker: { picker(for: transaction) }
+                )
             }
-            .width(min: 80, ideal: 110)
+            .width(min: 80, ideal: 120)
 
             TableColumn("Memo") { transaction in
                 Text(transaction.memo ?? "").foregroundStyle(.secondary)
@@ -204,8 +240,19 @@ struct RegisterView: View {
         accountID.map(inbox.pending(for:)) ?? []
     }
 
-    private var rows: [Transaction] {
+    /// The account's transactions, or every account's.
+    private var register: [Transaction] {
         Transaction.register(plan.transactions, accountID: accountID)
+    }
+
+    /// What the table lists: the register, or only what needs a category.
+    private var rows: [Transaction] {
+        onlyUncategorized ? register.filter(plan.isUncategorized) : register
+    }
+
+    /// Transactions in the register that need a category (SPEC 16.1).
+    private var uncategorizedCount: Int {
+        register.count(where: plan.isUncategorized)
     }
 
     /// The accounts whose balances the bar adds up.
@@ -251,6 +298,55 @@ struct RegisterView: View {
             try await plan.update(transactions) {
                 $0.flagColor == color ? nil : TransactionPatch(flagColor: .some(color))
             }
+        }
+    }
+
+    // MARK: Choosing categories
+
+    private func pickingBinding(_ id: Transaction.ID) -> Binding<Bool> {
+        Binding(
+            get: { picking == id },
+            set: { if $0 { picking = id } else if picking == id { picking = nil } }
+        )
+    }
+
+    private func picker(for transaction: Transaction) -> CategoryPicker {
+        CategoryPicker(
+            plan: plan,
+            transaction: transaction,
+            count: targets(for: transaction).count,
+            onChoose: { choose($0, from: transaction, advancing: true) },
+            onNewCategory: { group in
+                picking = nil
+                newCategory = NewCategoryRequest(transaction: transaction, defaultGroup: group)
+            }
+        )
+    }
+
+    /// What a choice in the picker on `transaction` goes to: every selected
+    /// row when it's one of several selected, and otherwise it alone. Rows
+    /// that don't take a category are left out.
+    private func targets(for transaction: Transaction) -> [Transaction] {
+        let chosen = selection.count > 1 && selection.contains(transaction.id)
+            ? transactions(selection)
+            : [transaction]
+        return chosen.filter(plan.takesCategory)
+    }
+
+    /// Gives the picker's transactions the category. If `transaction`, the
+    /// one the picker was on, had none and `advancing` is set, the picker
+    /// then opens on the next transaction that needs one: below it, then
+    /// from the top.
+    private func choose(_ categoryID: Category.ID, from transaction: Transaction, advancing: Bool) {
+        let targets = targets(for: transaction)
+        let advance = advancing && plan.isUncategorized(transaction)
+        let upcoming = Transaction.rows(after: transaction.id, in: rows)
+        picking = nil
+        run {
+            try await plan.setCategory(categoryID, on: targets)
+            guard advance else { return }
+            let needing = Set(rows.filter(plan.isUncategorized).map(\.id))
+            picking = upcoming.first(where: needing.contains)
         }
     }
 
@@ -319,9 +415,42 @@ private struct BalanceBar: View {
     }
 }
 
+/// Above the register when transactions in it need a category: how many,
+/// and a switch to list only them.
+private struct NeedsCategoryBar: View {
+    let count: Int
+    @Binding var showingOnly: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow)
+            Text(count == 1 ? "1 transaction needs a category." : "\(count) transactions need a category.")
+            Spacer()
+            Button(showingOnly ? "Show All" : "Show Only These") { showingOnly.toggle() }
+                .controlSize(.small)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
+        .background(.yellow.opacity(0.08))
+    }
+}
+
+/// The New Category sheet opened from the category picker: the transaction
+/// the picker was on, and the group the sheet starts in.
+private struct NewCategoryRequest: Identifiable {
+    let id = UUID()
+    let transaction: Transaction
+    let defaultGroup: CategoryGroup.ID?
+}
+
+/// A transaction's category. Where the transaction takes one, the cell is a
+/// button that opens the category picker, and a missing one shows as
+/// Uncategorized in yellow (SPEC 16.1).
 private struct CategoryCell: View {
     let plan: PlanModel
     let transaction: Transaction
+    @Binding var picking: Bool
+    var picker: () -> CategoryPicker
 
     var body: some View {
         if transaction.isSplit {
@@ -330,8 +459,30 @@ private struct CategoryCell: View {
                 .help(transaction.subtransactions.map {
                     "\(plan.categoryName($0.categoryId)): \(Money.format($0.amount, currencyCode: plan.currencyCode))"
                 }.joined(separator: "\n"))
-        } else if transaction.categoryId == nil, transaction.isTransfer {
+        } else if plan.takesCategory(transaction) {
+            Button {
+                picking = true
+            } label: {
+                label
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Choose a category")
+            .popover(isPresented: $picking, arrowEdge: .bottom, content: picker)
+        } else if transaction.isTransfer {
             Text("Transfer").foregroundStyle(.secondary)
+        } else {
+            Text(plan.categoryName(transaction.categoryId))
+        }
+    }
+
+    @ViewBuilder
+    private var label: some View {
+        if transaction.categoryId == nil {
+            Label("Uncategorized", systemImage: "exclamationmark.triangle.fill")
+                .labelStyle(.titleAndIcon)
+                .foregroundStyle(.yellow)
         } else {
             Text(plan.categoryName(transaction.categoryId))
         }

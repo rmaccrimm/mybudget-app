@@ -151,6 +151,12 @@ final class AppModel {
             (checking, -3, -250_000, .existing(created["Emergency Fund"]!.transferPayeeId), nil, nil, .uncleared),
             (visa, -2, -42_500, .named("Noodle Bar"), categories["Dining Out"], "Lunch with Sam", .uncleared),
             (checking, -1, -61_300, .named("Power Co"), categories["Utilities"], nil, .uncleared),
+            // Waiting for a category, as imports from new payees do (SPEC
+            // 16.1, 17.12). Corner Shop's has a suggestion; New Cafe's don't.
+            (checking, -2, -18_750, .named("New Cafe"), nil, nil, .cleared),
+            (visa, -1, -34_990, .named("Bookshop"), nil, nil, .uncleared),
+            (checking, -1, -9_200, .named("New Cafe"), nil, nil, .cleared),
+            (checking, 0, -52_180, .named("Corner Shop"), nil, nil, .uncleared),
         ]
         for (account, days, amount, payee, category, memo, cleared) in entries {
             _ = try await client.createTransaction(planID: plan.id, NewTransaction(

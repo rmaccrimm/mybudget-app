@@ -84,7 +84,7 @@ struct TransactionSheet: View {
         .frame(width: 460)
         .fixedSize(horizontal: false, vertical: true)
         .sheet(isPresented: $creatingCategory) {
-            NewCategorySheet(plan: plan) { categoryID = $0.id }
+            CategorySheet(plan: plan, editor: .add(defaultGroup: nil)) { categoryID = $0.id }
         }
         .onChange(of: payeeChoice) {
             // As YNAB does, a known payee brings its last category to a new
@@ -420,91 +420,6 @@ struct TransactionSheet: View {
         flag = nil
         cleared = account.map { ClearedState.default(for: $0.type).isCleared } ?? false
         payeeFocusRequest += 1
-    }
-}
-
-/// Creates a category (SPEC 7.5), in an existing group or a new one (SPEC 7.3).
-struct NewCategorySheet: View {
-    let plan: PlanModel
-    var onAdded: (Category) -> Void
-
-    private enum GroupTag: Hashable {
-        case existing(CategoryGroup.ID)
-        case new
-    }
-
-    @Environment(\.dismiss) private var dismiss
-    @State private var name = ""
-    @State private var group: GroupTag
-    @State private var groupName = ""
-    @State private var saving = false
-    @State private var error: String?
-
-    init(plan: PlanModel, onAdded: @escaping (Category) -> Void) {
-        self.plan = plan
-        self.onAdded = onAdded
-        _group = State(initialValue: plan.userCategoryGroups.first.map { .existing($0.id) } ?? .new)
-    }
-
-    var body: some View {
-        Form {
-            Section {
-                TextField("Name", text: $name, prompt: Text("Groceries"))
-                Picker("Group", selection: $group) {
-                    ForEach(plan.userCategoryGroups) { group in
-                        Text(group.name).tag(GroupTag.existing(group.id))
-                    }
-                    if !plan.userCategoryGroups.isEmpty {
-                        Divider()
-                    }
-                    Text("New Group").tag(GroupTag.new)
-                }
-                if group == .new {
-                    TextField("Group name", text: $groupName, prompt: Text("Everyday"))
-                }
-            } header: {
-                Text("New Category").font(.headline)
-            } footer: {
-                if let error {
-                    Text(error).foregroundStyle(.red)
-                }
-            }
-        }
-        .formStyle(.grouped)
-        .frame(width: 380)
-        .fixedSize(horizontal: false, vertical: true)
-        .disabled(saving)
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-                Button("Cancel") { dismiss() }
-            }
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Add Category", action: add)
-                    .disabled(groupChoice == nil || !NameRule.isValid(name) || saving)
-            }
-        }
-    }
-
-    private var groupChoice: CategoryGroupChoice? {
-        switch group {
-        case .existing(let id): .existing(id)
-        case .new: NameRule.isValid(groupName) ? .new(groupName) : nil
-        }
-    }
-
-    private func add() {
-        guard let groupChoice else { return }
-        saving = true
-        Task {
-            defer { saving = false }
-            do {
-                let category = try await plan.addCategory(name: name, to: groupChoice)
-                onAdded(category)
-                dismiss()
-            } catch {
-                self.error = error.localizedDescription
-            }
-        }
     }
 }
 

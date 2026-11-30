@@ -58,6 +58,12 @@ final class PlanModel {
         categoryGroups.filter { !$0.internal }
     }
 
+    /// The groups and categories the Plan page lists, in its order. The
+    /// register's category picker lists the same ones.
+    var visibleCategoryGroups: [CategoryGroup] {
+        CategoryGroup.visible(categoryGroups)
+    }
+
     /// Loads everything, and the month if one is loaded.
     func reload() async throws {
         let (id, client) = (plan.id, client)
@@ -132,6 +138,45 @@ final class PlanModel {
         }
     }
 
+    /// Gives each transaction the category (SPEC 8.6), skipping those that
+    /// have it already, then reloads once. On a transfer between a budget and
+    /// a tracking account, the category goes on the budget half (SPEC 9.3).
+    func setCategory(_ categoryID: Category.ID, on transactions: [Transaction]) async throws {
+        try await update(transactions) {
+            $0.categoryId == categoryID ? nil : TransactionPatch(categoryId: .some(categoryID))
+        }
+    }
+
+    /// Whether the transaction holds a category of its own: see
+    /// `Transaction.takesCategory(in:transferTo:)`.
+    func takesCategory(_ transaction: Transaction) -> Bool {
+        guard let account = account(id: transaction.accountId) else { return false }
+        return transaction.takesCategory(in: account, transferTo: transferAccount(of: transaction))
+    }
+
+    /// SPEC 16.1: the transaction takes a category but has none.
+    func isUncategorized(_ transaction: Transaction) -> Bool {
+        guard let account = account(id: transaction.accountId) else { return false }
+        return transaction.isUncategorized(in: account, transferTo: transferAccount(of: transaction))
+    }
+
+    private func transferAccount(of transaction: Transaction) -> Account? {
+        transaction.transferAccountId.flatMap { self.account(id: $0) }
+    }
+
+    /// The category to offer first for a transaction: its own; else the one
+    /// its payee's latest transaction used (`lastCategory(forPayee:)`); else,
+    /// for money coming into a cash account, Ready to Assign, as an import
+    /// does (SPEC 17.12).
+    func suggestedCategory(for transaction: Transaction) -> Category.ID? {
+        if let own = transaction.categoryId { return own }
+        if let payee = transaction.payeeId, let last = lastCategory(forPayee: payee) { return last }
+        if transaction.amount > 0, account(id: transaction.accountId)?.type.group == .cash {
+            return Category.readyToAssign
+        }
+        return nil
+    }
+
     /// Runs `change` on each transaction in turn, then reloads, even when a
     /// change fails partway, so the register shows what did change.
     private func eachThenReload(
@@ -202,25 +247,28 @@ final class PlanModel {
         return category
     }
 
-    /// Saves a category from the Plan page's sheet: creates it when `category`
+    /// Saves a category from the category sheet: creates it when `category`
     /// is nil, and otherwise changes only the fields that differ. A change of
     /// group moves the category to the end of the new group (SPEC 7.6).
+    /// Returns the category as saved.
+    @discardableResult
     func saveCategory(
         _ category: Category?, name: String, note: String?, group: CategoryGroupChoice
-    ) async throws {
+    ) async throws -> Category {
         guard let category else {
-            _ = try await addCategory(name: name, note: note, to: group)
-            return
+            return try await addCategory(name: name, note: note, to: group)
         }
         let groupID = try await resolveGroupID(group)
         var patch = CategoryPatch()
         if name != category.name { patch.name = name }
         if note != category.note { patch.note = .some(note) }
         if groupID != category.groupId { patch.groupId = groupID }
+        var saved = category
         if !patch.isEmpty {
-            _ = try await client.updateCategory(planID: plan.id, categoryID: category.id, patch)
+            saved = try await client.updateCategory(planID: plan.id, categoryID: category.id, patch)
         }
         try await reloadCategories()
+        return saved
     }
 
     /// Deletes a category (SPEC 13). With `replacement`, its transactions and
@@ -271,6 +319,13 @@ final class PlanModel {
         let requested = selectedMonth
         let loaded = try await client.month(planID: plan.id, month: requested)
         if requested == selectedMonth { month = loaded }
+    }
+
+    /// Any month's budget, leaving the Plan page's month as it is: the Plan
+    /// page's copy when that month is loaded, and otherwise the server's.
+    func monthBudget(for requested: BudgetMonth) async throws -> MonthBudget {
+        if requested == selectedMonth, let month { return month }
+        return try await client.month(planID: plan.id, month: requested)
     }
 
     /// After a change made elsewhere, such as a transaction, the Plan page

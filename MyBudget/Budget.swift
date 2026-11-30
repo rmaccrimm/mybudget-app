@@ -179,9 +179,10 @@ struct CategoryPatch: Encodable, Sendable, Equatable {
     }
 }
 
-/// A category's entry in a month (SPEC 11.3, 18.5).
+/// A category's entry in a month (SPEC 11.3, 18.5). The month's
+/// Uncategorized entry has no category id (SPEC 16.3).
 struct MonthCategory: Codable, Identifiable, Hashable, Sendable {
-    let categoryId: Category.ID
+    let categoryId: Category.ID?
     var assigned: Int
     var activity: Int
     var available: Int
@@ -192,7 +193,7 @@ struct MonthCategory: Codable, Identifiable, Hashable, Sendable {
     var due: String?
     var underfunded: Int?
 
-    var id: Category.ID { categoryId }
+    var id: String { categoryId ?? "uncategorized" }
 }
 
 /// A month of the plan (SPEC 11.6).
@@ -207,9 +208,20 @@ struct MonthBudget: Codable, Hashable, Sendable {
     var readyToAssign: Int
     var underfunded: Int
     var categories: [MonthCategory]
+    /// SPEC 16.3: the money of transactions with no category. The server
+    /// always sends it; it's optional so tests can build a month without it.
+    var uncategorized: MonthCategory? = nil
 
     func entry(for id: Category.ID) -> MonthCategory? {
         categories.first { $0.categoryId == id }
+    }
+
+    /// The Uncategorized entry when the month has anything in it: activity,
+    /// or an uncategorized inflow carried in (SPEC 16.2). The Plan page shows
+    /// it only then.
+    var uncategorizedToShow: MonthCategory? {
+        guard let uncategorized, uncategorized.activity != 0 || uncategorized.available != 0 else { return nil }
+        return uncategorized
     }
 }
 

@@ -15,10 +15,14 @@ enum CategoryEditor: Identifiable {
 }
 
 /// Adds a category to a group, or edits its name, note and group (SPEC 7.5,
-/// 7.6). A new group can be created in either case.
+/// 7.6). A new group can be created in either case. The Plan page, the
+/// transaction sheet and the register's category picker all add categories
+/// with it.
 struct CategorySheet: View {
     let plan: PlanModel
     let editor: CategoryEditor
+    /// Called with the category once it's saved, as the sheet closes.
+    var onSaved: (Category) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var name: String
@@ -29,9 +33,10 @@ struct CategorySheet: View {
     @State private var saving = false
     @State private var error: String?
 
-    init(plan: PlanModel, editor: CategoryEditor) {
+    init(plan: PlanModel, editor: CategoryEditor, onSaved: @escaping (Category) -> Void = { _ in }) {
         self.plan = plan
         self.editor = editor
+        self.onSaved = onSaved
         switch editor {
         case .add(let defaultGroup):
             _name = State(initialValue: "")
@@ -109,12 +114,13 @@ struct CategorySheet: View {
         error = nil
         Task {
             do {
-                try await plan.saveCategory(
+                let saved = try await plan.saveCategory(
                     editing,
                     name: trimmedName,
                     note: trimmedNote.isEmpty ? nil : trimmedNote,
                     group: group
                 )
+                onSaved(saved)
                 dismiss()
             } catch {
                 self.error = error.localizedDescription

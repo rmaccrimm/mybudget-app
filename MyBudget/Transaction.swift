@@ -86,6 +86,20 @@ struct Category: Codable, Identifiable, Hashable, Sendable {
     static let readyToAssign = "ready_to_assign"
 }
 
+extension CategoryGroup {
+    /// The groups as the Plan page lists them, in the server's order: hidden
+    /// groups and categories are left out, and so is a group left with no
+    /// categories. `hidden` is only for clients (SPEC 7.8).
+    static func visible(_ groups: [CategoryGroup]) -> [CategoryGroup] {
+        groups.compactMap { group in
+            guard !group.hidden else { return nil }
+            var visible = group
+            visible.categories = group.categories.filter { !$0.hidden }
+            return visible.categories.isEmpty ? nil : visible
+        }
+    }
+}
+
 // MARK: - Requests
 
 /// Who a transaction is with, as SPEC 6.5 lets a request say it.
@@ -223,6 +237,27 @@ extension Transaction {
     /// newest first, the server's order (SPEC 8.5) reversed.
     static func register(_ transactions: [Transaction], accountID: Account.ID?) -> [Transaction] {
         transactions.reversed().filter { accountID == nil || $0.accountId == accountID }
+    }
+
+    /// The rows after `id` in `rows`, wrapping around: those below it, then
+    /// those above. All of them when `id` isn't there.
+    static func rows(after id: Transaction.ID, in rows: [Transaction]) -> [Transaction.ID] {
+        guard let index = rows.firstIndex(where: { $0.id == id }) else { return rows.map(\.id) }
+        return (rows[(index + 1)...] + rows[..<index]).map(\.id)
+    }
+
+    /// Whether the transaction holds a category of its own (SPEC 8.2, 9.3):
+    /// it's in a budget account, isn't a split, and isn't a transfer to
+    /// another budget account. On a transfer between a budget account and a
+    /// tracking account, the budget account's half holds it. `other` is the
+    /// other account of a transfer.
+    func takesCategory(in account: Account, transferTo other: Account?) -> Bool {
+        account.onBudget && !isSplit && CategoryRule.of(account: account, transferTo: other) == .required
+    }
+
+    /// SPEC 16.1: the transaction takes a category but has none.
+    func isUncategorized(in account: Account, transferTo other: Account?) -> Bool {
+        categoryId == nil && takesCategory(in: account, transferTo: other)
     }
 }
 
