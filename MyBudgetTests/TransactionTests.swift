@@ -287,7 +287,7 @@ struct BundledImportTests {
             categoryId: nil, memo: "weekly shop", cleared: .uncleared, flagColor: nil
         ))
 
-        let preview = try await plan.previewImport(Self.statement)
+        let preview = try await plan.previewImport(.file(Self.statement))
         let statement = try #require(preview.statements.first)
         #expect(statement.type == .bank)
         #expect(ImportSheet.title(statement) == "Checking ••••6789")
@@ -296,7 +296,7 @@ struct BundledImportTests {
         #expect(statement.transactions.map(\.amount) == [-120_000, 1_800_000, -64_990])
 
         let result = try await plan.importFile(
-            Self.statement, statements: [StatementOptions(accountId: checking.id)]
+            .file(Self.statement), statements: [StatementOptions(accountId: checking.id)]
         )
         let outcome = try #require(result.statements.first ?? nil)
         #expect(outcome.matched.map(\.id) == [shop.id])
@@ -308,11 +308,53 @@ struct BundledImportTests {
         #expect(plan.payees.contains { $0.name == "ACME PAYROLL" })
 
         // SPEC 17.13: the account is remembered, and SPEC 17.9: nothing twice.
-        #expect(try await plan.previewImport(Self.statement).statements.first?.accountId == checking.id)
+        #expect(try await plan.previewImport(.file(Self.statement)).statements.first?.accountId == checking.id)
         let again = try await plan.importFile(
-            Self.statement, statements: [StatementOptions(accountId: checking.id)]
+            .file(Self.statement), statements: [StatementOptions(accountId: checking.id)]
         )
         #expect(again.statements.first??.duplicates.count == 3)
         #expect(again.statements.first??.imported.isEmpty == true)
+    }
+
+    /// SPEC section 19 and 17.16: a file from the monitored folder waits,
+    /// changing nothing, until it's imported.
+    @Test func waitsAsAPendingImportUntilImported() async throws {
+        let server = ServerProcess(dataDirectory: nil)
+        defer { server.stop() }
+        let client = APIClient(baseURL: try await server.start())
+        let plan = PlanModel(plan: try await client.createPlan(name: "Household"), client: client)
+        try await plan.reload()
+        let checking = try await plan.addAccount(NewAccount(
+            name: "Checking", type: .checking, startingBalance: 2_500_000, startingDate: "2026-10-01"
+        ))
+        _ = try await plan.addTransaction(NewTransaction(
+            accountId: checking.id, date: "2026-10-04", amount: -120_000, payee: .named("Corner Shop"),
+            categoryId: nil, memo: "weekly shop", cleared: .uncleared, flagColor: nil
+        ))
+
+        let pending = try await plan.addPendingImport(Self.statement, fileName: "October.ofx", accountID: checking.id)
+        #expect(pending.transactionCount == 3)
+        #expect(pending.accountId == checking.id)
+        #expect(try await plan.pendingImports() == [pending])
+        #expect(try await client.transactions(planID: plan.plan.id).count == 2)
+
+        // SPEC 19.1: the same bytes again, under another name, are refused.
+        let error = try await #require(throws: APIClient.ServerError.self) {
+            try await plan.addPendingImport(Self.statement, fileName: "October (1).ofx", accountID: nil)
+        }
+        #expect(error.status == 409)
+
+        // SPEC 17.16: the dry run matches the shop and adds the other two.
+        let options = [StatementOptions(accountId: checking.id)]
+        let dryRun = try await plan.previewImport(.pending(pending.id), statements: options)
+        let counts = OutcomeCounts(try #require(dryRun.statements.first).transactions)
+        #expect((counts.new, counts.matched, counts.duplicates) == (2, 1, 0))
+        #expect(try await client.transactions(planID: plan.plan.id).count == 2)
+
+        // SPEC 19.3: importing it takes it out of the pending imports.
+        let result = try await plan.importFile(.pending(pending.id), statements: options)
+        #expect(result.statements.first??.imported.count == 2)
+        #expect(try await plan.pendingImports().isEmpty)
+        #expect(plan.account(id: checking.id)?.balance == 4_115_010)
     }
 }

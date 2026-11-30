@@ -155,24 +155,67 @@ struct APIClient: Sendable {
         _ = try await send("DELETE", "plans/\(planID)/transactions/\(transactionID)")
     }
 
-    /// SPEC 17.6: what's in an OFX file, changing nothing.
-    func previewImport(planID: Plan.ID, file: Data) async throws -> ImportPreview {
-        struct Body: Encodable { let file: String }
-        return try decode(
-            await send("POST", "plans/\(planID)/imports/preview", body: Body(file: file.base64EncodedString())).0
+    /// The body of 17.1's endpoints: exactly one of `file` and
+    /// `pendingImportId`, and `statements` when there are choices.
+    struct ImportBody: Encodable {
+        let file: String?
+        let pendingImportId: String?
+        let statements: [StatementOptions?]?
+
+        init(_ source: ImportSource, statements: [StatementOptions?]?) {
+            switch source {
+            case .file(let data): (file, pendingImportId) = (data.base64EncodedString(), nil)
+            case .pending(let id): (file, pendingImportId) = (nil, id)
+            }
+            self.statements = statements
+        }
+    }
+
+    /// SPEC 17.6: what's in an OFX file, changing nothing. With `statements`,
+    /// each transaction also says what importing it with those choices would
+    /// do (SPEC 17.16).
+    func previewImport(
+        planID: Plan.ID, _ source: ImportSource, statements: [StatementOptions?]? = nil
+    ) async throws -> ImportPreview {
+        try decode(
+            await send("POST", "plans/\(planID)/imports/preview", body: ImportBody(source, statements: statements)).0
         )
     }
 
     /// SPEC 17.7: imports an OFX file's statements, one entry per statement
-    /// in the file, `nil` to skip one.
-    func importFile(planID: Plan.ID, file: Data, statements: [StatementOptions?]) async throws -> ImportResult {
-        struct Body: Encodable { let file: String; let statements: [StatementOptions?] }
+    /// in the file, `nil` to skip one. Importing a pending import deletes it
+    /// (SPEC 19.3).
+    func importFile(
+        planID: Plan.ID, _ source: ImportSource, statements: [StatementOptions?]
+    ) async throws -> ImportResult {
+        try decode(
+            await send("POST", "plans/\(planID)/imports", body: ImportBody(source, statements: statements)).0
+        )
+    }
+
+    /// SPEC 19.2: the plan's pending imports, oldest first.
+    func pendingImports(planID: Plan.ID) async throws -> [PendingImport] {
+        try decode(await send("GET", "plans/\(planID)/pending-imports").0)
+    }
+
+    /// SPEC 19.1: hands the server a file to keep until it's reviewed. It
+    /// fails with 409 if the plan has had a file with the same bytes, and
+    /// with 400 if the file isn't OFX.
+    func addPendingImport(
+        planID: Plan.ID, file: Data, fileName: String, accountID: Account.ID?
+    ) async throws -> PendingImport {
+        struct Body: Encodable { let file: String; let fileName: String; let accountId: String? }
         return try decode(
             await send(
-                "POST", "plans/\(planID)/imports",
-                body: Body(file: file.base64EncodedString(), statements: statements)
+                "POST", "plans/\(planID)/pending-imports",
+                body: Body(file: file.base64EncodedString(), fileName: fileName, accountId: accountID)
             ).0
         )
+    }
+
+    /// SPEC 19.3: dismisses a pending import without importing it.
+    func deletePendingImport(planID: Plan.ID, pendingImportID: PendingImport.ID) async throws {
+        _ = try await send("DELETE", "plans/\(planID)/pending-imports/\(pendingImportID)")
     }
 
     // MARK: - Plumbing

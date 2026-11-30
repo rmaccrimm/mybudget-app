@@ -43,6 +43,9 @@ struct BankTransaction: Decodable, Hashable, Sendable {
     let amount: Int
     let name: String?
     let memo: String?
+    /// What importing it would do, when the preview was given choices (SPEC
+    /// 17.16).
+    let outcome: ImportOutcome?
 
     /// The payee, memo and amount the import will use (SPEC 17.8).
     func applying(_ options: StatementOptions) -> (payee: String?, memo: String?, amount: Int) {
@@ -51,6 +54,113 @@ struct BankTransaction: Decodable, Hashable, Sendable {
             options.swapPayeeMemo ? name : memo,
             options.invertAmounts ? -amount : amount
         )
+    }
+}
+
+/// What an import would do with one bank transaction (SPEC 17.16).
+struct ImportOutcome: Decodable, Hashable, Sendable {
+    enum Status: String, Decodable, Sendable {
+        case new
+        case matched
+        case duplicate
+    }
+
+    let status: Status
+    /// The transaction it would match or duplicates, if it's already there.
+    let transactionId: Transaction.ID?
+}
+
+/// How many of a statement's transactions an import would add, match or
+/// skip (SPEC 17.16).
+struct OutcomeCounts: Hashable, Sendable {
+    var new = 0
+    var matched = 0
+    var duplicates = 0
+
+    init(_ transactions: [BankTransaction] = []) {
+        for transaction in transactions {
+            switch transaction.outcome?.status {
+            case .new: new += 1
+            case .matched: matched += 1
+            case .duplicate: duplicates += 1
+            case nil: break
+            }
+        }
+    }
+
+    static func + (lhs: Self, rhs: Self) -> Self {
+        var sum = lhs
+        sum.new += rhs.new
+        sum.matched += rhs.matched
+        sum.duplicates += rhs.duplicates
+        return sum
+    }
+
+    /// Whether importing would change nothing: every transaction is already
+    /// in the plan.
+    var nothingNew: Bool { new == 0 && matched == 0 }
+
+    /// Such as "2 new · 1 matched · 9 already imported".
+    var summary: String {
+        var parts: [String] = []
+        if new > 0 { parts.append("\(new) new") }
+        if matched > 0 { parts.append("\(matched) matched") }
+        if duplicates > 0 { parts.append("\(duplicates) already imported") }
+        return parts.isEmpty ? "No transactions" : parts.joined(separator: " · ")
+    }
+}
+
+/// A file waiting in the plan for the user to review it (SPEC section 19).
+struct PendingImport: Decodable, Identifiable, Hashable, Sendable {
+    let id: String
+    let fileName: String
+    /// The account whose folder it came from, or `nil` once that account is
+    /// deleted (SPEC 19.5).
+    let accountId: Account.ID?
+    let received: String
+    let sha256: String
+    let transactionCount: Int
+}
+
+/// Where an import's file comes from (SPEC 17.1): its bytes, or a pending
+/// import the server already holds.
+enum ImportSource: Hashable, Sendable {
+    case file(Data)
+    case pending(PendingImport.ID)
+}
+
+/// One statement's choices in the import sheet: no account means don't
+/// import it.
+struct StatementChoice: Hashable, Sendable {
+    var accountID: Account.ID?
+    var swapPayeeMemo: Bool
+    var invertAmounts: Bool
+
+    var options: StatementOptions? {
+        accountID.map {
+            StatementOptions(accountId: $0, swapPayeeMemo: swapPayeeMemo, invertAmounts: invertAmounts)
+        }
+    }
+
+    /// The choices the sheet starts with. A file with one statement goes into
+    /// `suggested`, the account whose register or folder it came from, ahead
+    /// of the account its statements went into last time (SPEC 17.13); in a
+    /// file with several, each remembered account comes first and the rest
+    /// are left for the user. `exists` says whether an account is still in
+    /// the plan.
+    static func defaults(
+        for preview: ImportPreview, suggested: Account.ID?, exists: (Account.ID) -> Bool
+    ) -> [StatementChoice] {
+        let suggested = suggested.flatMap { exists($0) ? $0 : nil }
+        return preview.statements.map { statement in
+            let remembered = statement.accountId.flatMap { exists($0) ? $0 : nil }
+            let account = preview.statements.count == 1 ? (suggested ?? remembered) : remembered
+            return StatementChoice(
+                accountID: account,
+                swapPayeeMemo: statement.swapPayeeMemo,
+                invertAmounts: statement.invertAmounts
+            )
+        }
     }
 }
 

@@ -150,16 +150,30 @@ final class PlanModel {
 
     // MARK: Imports
 
-    func previewImport(_ file: Data) async throws -> ImportPreview {
-        try await client.previewImport(planID: plan.id, file: file)
+    func previewImport(
+        _ source: ImportSource, statements: [StatementOptions?]? = nil
+    ) async throws -> ImportPreview {
+        try await client.previewImport(planID: plan.id, source, statements: statements)
     }
 
     /// Imports a file's statements (SPEC 17.7), creating transactions and
     /// payees and clearing the ones it matches.
-    func importFile(_ file: Data, statements: [StatementOptions?]) async throws -> ImportResult {
-        let result = try await client.importFile(planID: plan.id, file: file, statements: statements)
+    func importFile(_ source: ImportSource, statements: [StatementOptions?]) async throws -> ImportResult {
+        let result = try await client.importFile(planID: plan.id, source, statements: statements)
         try await reloadAfterTransactionChange()
         return result
+    }
+
+    func pendingImports() async throws -> [PendingImport] {
+        try await client.pendingImports(planID: plan.id)
+    }
+
+    func addPendingImport(_ file: Data, fileName: String, accountID: Account.ID?) async throws -> PendingImport {
+        try await client.addPendingImport(planID: plan.id, file: file, fileName: fileName, accountID: accountID)
+    }
+
+    func deletePendingImport(_ id: PendingImport.ID) async throws {
+        try await client.deletePendingImport(planID: plan.id, pendingImportID: id)
     }
 
     /// Balances, transactions and payees can all change with a transaction,

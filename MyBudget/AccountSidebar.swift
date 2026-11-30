@@ -4,6 +4,7 @@ import SwiftUI
 /// the bottom, like Reminders' Add List.
 struct AccountSidebar: View {
     let plan: PlanModel
+    let inbox: ImportInbox
     @Binding var selection: SidebarItem?
     @Binding var addingAccount: Bool
 
@@ -23,6 +24,24 @@ struct AccountSidebar: View {
 
             Label("All Accounts", systemImage: "tray.full")
                 .tag(SidebarItem.allAccounts)
+
+            // Shown once there's a monitored folder, or something waiting.
+            if inbox.isMonitoring || !inbox.pending.isEmpty || !inbox.issues.isEmpty {
+                Label {
+                    HStack(spacing: 4) {
+                        Text("Imports")
+                        if !inbox.issues.isEmpty {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .symbolRenderingMode(.multicolor)
+                                .help("The monitored folder needs attention")
+                        }
+                    }
+                } icon: {
+                    Image(systemName: "tray.and.arrow.down")
+                }
+                .badge(inbox.pending.count)
+                .tag(SidebarItem.imports)
+            }
 
             ForEach(AccountGroup.grouped(plan.accounts), id: \.group) { group, accounts in
                 Section(isExpanded: isExpanded(group)) {

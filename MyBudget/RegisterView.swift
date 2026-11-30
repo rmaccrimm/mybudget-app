@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 /// `accountID` is `nil`.
 struct RegisterView: View {
     let plan: PlanModel
+    let inbox: ImportInbox
     let accountID: Account.ID?
     @Binding var editor: TransactionEditor?
 
@@ -12,12 +13,18 @@ struct RegisterView: View {
     @State private var deleting: [Transaction]?
     @State private var actionError: String?
     @State private var choosingFile = false
-    @State private var importing: ImportFile?
+    @State private var importing: ImportRequest?
 
     var body: some View {
         VStack(spacing: 0) {
             BalanceBar(plan: plan, accounts: accounts)
             Divider()
+            if !waiting.isEmpty {
+                PendingBanner(items: waiting) {
+                    importing = ImportRequest(source: .pending(waiting[0]))
+                }
+                Divider()
+            }
             table
         }
         .toolbar {
@@ -45,12 +52,12 @@ struct RegisterView: View {
         }
         .fileImporter(isPresented: $choosingFile, allowedContentTypes: UTType.bankStatements) { result in
             switch result {
-            case .success(let url): importing = ImportFile(url: url)
+            case .success(let url): importing = ImportRequest(source: .file(url))
             case .failure(let error): actionError = error.localizedDescription
             }
         }
-        .sheet(item: $importing) { file in
-            ImportSheet(plan: plan, file: file, suggestedAccountID: accountID)
+        .sheet(item: $importing) { request in
+            ImportSheet(plan: plan, request: request, suggestedAccountID: accountID, inbox: inbox)
         }
         .onChange(of: accountID) { selection = [] }
         .onChange(of: plan.transactions) {
@@ -192,6 +199,11 @@ struct RegisterView: View {
 
     // MARK: Data
 
+    /// Files from this account's monitored folder waiting for review.
+    private var waiting: [PendingImport] {
+        accountID.map(inbox.pending(for:)) ?? []
+    }
+
     private var rows: [Transaction] {
         Transaction.register(plan.transactions, accountID: accountID)
     }
@@ -255,6 +267,28 @@ struct RegisterView: View {
 
 /// Cleared, uncleared and working balances (SPEC 5.4), as YNAB shows them
 /// above a register.
+/// Above an account's register: files from its monitored folder that are
+/// waiting, which the register won't show until they're imported.
+private struct PendingBanner: View {
+    let items: [PendingImport]
+    let review: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "tray.and.arrow.down.fill").foregroundStyle(.tint)
+            Text(items.count == 1
+                 ? "“\(items[0].fileName)” is waiting for review."
+                 : "\(items.count) files from this account's folder are waiting for review.")
+            Spacer()
+            Button(items.count == 1 ? "Review…" : "Review Oldest…", action: review)
+                .controlSize(.small)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
+        .background(.tint.opacity(0.08))
+    }
+}
+
 private struct BalanceBar: View {
     let plan: PlanModel
     let accounts: [Account]

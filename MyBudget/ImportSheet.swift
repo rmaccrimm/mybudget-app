@@ -1,44 +1,54 @@
 import SwiftUI
 
-/// A file the user picked to import.
-struct ImportFile: Identifiable {
+/// A file to import: one the user picked, or one waiting in the plan from
+/// its monitored folder (SPEC section 19).
+struct ImportRequest: Identifiable {
+    enum Source {
+        case file(URL)
+        case pending(PendingImport)
+    }
+
     let id = UUID()
-    let url: URL
+    let source: Source
+
+    var fileName: String {
+        switch source {
+        case .file(let url): url.lastPathComponent
+        case .pending(let item): item.fileName
+        }
+    }
 }
 
 /// Imports an OFX or QFX file (SPEC section 17): previews its statements,
-/// lets the user pick an account and options for each, imports them, and
-/// says what happened.
+/// lets the user pick an account and options for each, shows what importing
+/// would do (SPEC 17.16), imports them, and says what happened. A pending
+/// import can be dismissed instead, and Cancel leaves it waiting.
 struct ImportSheet: View {
     let plan: PlanModel
-    let file: ImportFile
-    /// The register's account, suggested for a file with one statement the
-    /// plan hasn't imported before.
+    let request: ImportRequest
+    /// The register's account, suggested for a file with one statement.
+    /// A pending import suggests the account whose folder it came from.
     let suggestedAccountID: Account.ID?
-
-    /// One statement's choices: no account means don't import it.
-    private struct Choice {
-        var accountID: Account.ID?
-        var swapPayeeMemo: Bool
-        var invertAmounts: Bool
-
-        var options: StatementOptions? {
-            accountID.map {
-                StatementOptions(accountId: $0, swapPayeeMemo: swapPayeeMemo, invertAmounts: invertAmounts)
-            }
-        }
-    }
+    /// Told when a pending import is imported or dismissed.
+    var inbox: ImportInbox?
 
     @Environment(\.dismiss) private var dismiss
-    @State private var data: Data?
+    @State private var source: ImportSource?
     @State private var preview: ImportPreview?
-    @State private var choices: [Choice] = []
+    @State private var choices: [StatementChoice] = []
+    /// The preview again with `choices`, saying what each transaction would
+    /// do, for the choices it was asked with.
+    @State private var dryRun: (choices: [StatementChoice], preview: ImportPreview)?
     @State private var result: ImportResult?
     @State private var loadError: String?
     @State private var importError: String?
     @State private var importing = false
 
-    private var fileName: String { file.url.lastPathComponent }
+    private var fileName: String { request.fileName }
+
+    private var pendingImport: PendingImport? {
+        if case .pending(let item) = request.source { item } else { nil }
+    }
 
     var body: some View {
         Group {
@@ -60,6 +70,7 @@ struct ImportSheet: View {
         .frame(width: 560)
         .fixedSize(horizontal: false, vertical: true)
         .task { await load() }
+        .task(id: choices) { await runDryRun() }
         .toolbar { toolbar }
     }
 
@@ -72,6 +83,13 @@ struct ImportSheet: View {
         } else {
             ToolbarItem(placement: .cancellationAction) {
                 Button("Cancel") { dismiss() }
+            }
+            if let pendingImport {
+                ToolbarItem(placement: .destructiveAction) {
+                    Button("Dismiss File") { runDismiss(pendingImport) }
+                        .disabled(importing)
+                        .help("Don't import this file. It won't be picked up again.")
+                }
             }
             if preview != nil {
                 ToolbarItem(placement: .confirmationAction) {
@@ -92,18 +110,28 @@ struct ImportSheet: View {
                 } header: {
                     VStack(alignment: .leading, spacing: 2) {
                         if index == 0 {
-                            Text("Import \(fileName)").font(.headline).padding(.bottom, 6)
+                            Text(pendingImport == nil ? "Import \(fileName)" : "Review \(fileName)")
+                                .font(.headline)
+                            if let pendingImport {
+                                Text(pendingDetails(pendingImport)).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer().frame(height: 6)
                         }
                         Text(Self.title(statement)).font(.subheadline.weight(.semibold))
-                        Text(details(statement)).font(.caption).foregroundStyle(.secondary)
+                        Text(details(statement, index)).font(.caption).foregroundStyle(.secondary)
                     }
                 } footer: {
-                    if let currency = statement.currencyCode,
-                       currency.caseInsensitiveCompare(plan.currencyCode) != .orderedSame {
-                        Text("This statement is in \(currency), but the plan uses \(plan.currencyCode). Amounts are imported as they are, without converting them.")
-                            .foregroundStyle(.orange)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 4) {
+                        if let currency = statement.currencyCode,
+                           currency.caseInsensitiveCompare(plan.currencyCode) != .orderedSame {
+                            Text("This statement is in \(currency), but the plan uses \(plan.currencyCode). Amounts are imported as they are, without converting them.")
+                        }
+                        if let warning = folderWarning(statement) {
+                            Text(warning)
+                        }
                     }
+                    .foregroundStyle(.orange)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             if let importError {
@@ -117,7 +145,7 @@ struct ImportSheet: View {
     }
 
     @ViewBuilder
-    private func statementChoices(_ statement: StatementPreview, _ choice: Binding<Choice>) -> some View {
+    private func statementChoices(_ statement: StatementPreview, _ choice: Binding<StatementChoice>) -> some View {
         Picker("Import into", selection: choice.accountID) {
             Text("Don't Import").tag(Account.ID?.none)
             ForEach(AccountGroup.grouped(plan.accounts), id: \.group) { group, accounts in
@@ -140,19 +168,23 @@ struct ImportSheet: View {
             }
             if !statement.transactions.isEmpty {
                 DisclosureGroup(Self.count(statement.transactions.count)) {
-                    transactionList(statement.transactions, choice.wrappedValue)
+                    transactionList(statement.transactions, outcomes(of: statement), choice.wrappedValue)
                 }
             }
         }
     }
 
-    private func transactionList(_ transactions: [BankTransaction], _ choice: Choice) -> some View {
+    private func transactionList(
+        _ transactions: [BankTransaction], _ outcomes: [ImportOutcome?], _ choice: StatementChoice
+    ) -> some View {
         let options = choice.options ?? StatementOptions(accountId: "")
         return ScrollView {
             LazyVStack(spacing: 4) {
-                ForEach(transactions, id: \.importId) { transaction in
+                ForEach(Array(transactions.enumerated()), id: \.offset) { index, transaction in
                     let shown = transaction.applying(options)
+                    let outcome = index < outcomes.count ? outcomes[index] : nil
                     HStack(alignment: .firstTextBaseline) {
+                        OutcomeTag(outcome: outcome)
                         Text(PlanDate.display(transaction.date))
                             .monospacedDigit()
                             .frame(width: 72, alignment: .leading)
@@ -169,6 +201,7 @@ struct ImportSheet: View {
                             .monospacedDigit()
                             .foregroundStyle(shown.amount < 0 ? Color.primary : Color.green)
                     }
+                    .opacity(outcome?.status == .duplicate ? 0.5 : 1)
                 }
             }
             .padding(.vertical, 4)
@@ -240,7 +273,7 @@ struct ImportSheet: View {
         return [kind, statement.maskedAccountNumber].compactMap(\.self).joined(separator: " ")
     }
 
-    private func details(_ statement: StatementPreview) -> String {
+    private func details(_ statement: StatementPreview, _ index: Int) -> String {
         var parts: [String] = []
         switch (statement.startDate, statement.endDate) {
         case let (start?, end?): parts.append("\(PlanDate.display(start)) – \(PlanDate.display(end))")
@@ -249,7 +282,36 @@ struct ImportSheet: View {
         case (nil, nil): break
         }
         parts.append(Self.count(statement.transactions.count))
+        if choices.indices.contains(index), choices[index].accountID != nil,
+           let dryRun, dryRun.choices == choices, dryRun.preview.statements.indices.contains(index) {
+            parts.append(OutcomeCounts(dryRun.preview.statements[index].transactions).summary)
+        }
         return parts.joined(separator: " · ")
+    }
+
+    private func pendingDetails(_ item: PendingImport) -> String {
+        let folder = item.accountId.flatMap(plan.account(id:)).map { "From the \($0.name) folder" }
+            ?? "From the monitored folder"
+        return "\(folder) · received \(PlanDate.display(item.received))"
+    }
+
+    /// A file from an account's folder whose statement went into another
+    /// account last time (SPEC 17.13) may be in the wrong folder.
+    private func folderWarning(_ statement: StatementPreview) -> String? {
+        guard let folderAccount = pendingImport?.accountId,
+              let remembered = statement.accountId, remembered != folderAccount,
+              let last = plan.account(id: remembered),
+              let folder = plan.account(id: folderAccount) else { return nil }
+        return "This file is in \(folder.name)'s folder, but this account's statements went into \(last.name) last time."
+    }
+
+    /// Each transaction's outcome under the current choices, once the dry
+    /// run for them is back.
+    private func outcomes(of statement: StatementPreview) -> [ImportOutcome?] {
+        guard let preview, let index = preview.statements.firstIndex(of: statement),
+              let dryRun, dryRun.choices == choices, dryRun.preview.statements.indices.contains(index)
+        else { return [] }
+        return dryRun.preview.statements[index].transactions.map(\.outcome)
     }
 
     static func count(_ n: Int) -> String {
@@ -259,39 +321,85 @@ struct ImportSheet: View {
     // MARK: Actions
 
     private func load() async {
-        guard data == nil else { return }
+        guard preview == nil else { return }
         do {
-            let accessing = file.url.startAccessingSecurityScopedResource()
-            defer { if accessing { file.url.stopAccessingSecurityScopedResource() } }
-            let data = try Data(contentsOf: file.url)
-            let preview = try await plan.previewImport(data)
-            self.data = data
-            choices = preview.statements.map { statement in
-                let remembered = statement.accountId.flatMap(plan.account(id:))?.id
-                let suggested = preview.statements.count == 1 ? suggestedAccountID : nil
-                return Choice(
-                    accountID: remembered ?? suggested,
-                    swapPayeeMemo: statement.swapPayeeMemo,
-                    invertAmounts: statement.invertAmounts
-                )
+            let source: ImportSource
+            switch request.source {
+            case .file(let url):
+                let accessing = url.startAccessingSecurityScopedResource()
+                defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+                source = .file(try Data(contentsOf: url))
+            case .pending(let item):
+                source = .pending(item.id)
             }
+            let preview = try await plan.previewImport(source)
+            self.source = source
+            choices = StatementChoice.defaults(
+                for: preview, suggested: pendingImport?.accountId ?? suggestedAccountID,
+                exists: { plan.account(id: $0) != nil }
+            )
             self.preview = preview
         } catch {
             loadError = error.localizedDescription
         }
     }
 
+    /// Asks what importing with the current choices would do. Toggling an
+    /// option reruns it, after a moment, so quick changes ask once.
+    private func runDryRun() async {
+        guard let source, result == nil, choices.contains(where: { $0.accountID != nil }) else { return }
+        let asked = choices
+        try? await Task.sleep(for: .milliseconds(200))
+        guard !Task.isCancelled,
+              let preview = try? await plan.previewImport(source, statements: asked.map(\.options)),
+              !Task.isCancelled else { return }
+        dryRun = (asked, preview)
+    }
+
+    private func runDismiss(_ item: PendingImport) {
+        importing = true
+        Task {
+            defer { importing = false }
+            await inbox?.dismiss([item.id])
+            dismiss()
+        }
+    }
+
     private func runImport() {
-        guard let data else { return }
+        guard let source else { return }
         importing = true
         importError = nil
         Task {
             defer { importing = false }
             do {
-                result = try await plan.importFile(data, statements: choices.map(\.options))
+                result = try await plan.importFile(source, statements: choices.map(\.options))
+                if pendingImport != nil { await inbox?.refresh() }
             } catch {
                 importError = error.localizedDescription
             }
         }
+    }
+}
+
+/// What importing a bank transaction would do (SPEC 17.16), as a small
+/// mark beside it.
+private struct OutcomeTag: View {
+    let outcome: ImportOutcome?
+
+    var body: some View {
+        Group {
+            switch outcome?.status {
+            case .new:
+                Image(systemName: "plus.circle.fill").foregroundStyle(.green).help("New: will be added")
+            case .matched:
+                Image(systemName: "link.circle.fill").foregroundStyle(.blue)
+                    .help("Matches a transaction you entered, which will be cleared")
+            case .duplicate:
+                Image(systemName: "checkmark.circle").foregroundStyle(.secondary).help("Already imported: will be skipped")
+            case nil:
+                Color.clear
+            }
+        }
+        .frame(width: 14)
     }
 }

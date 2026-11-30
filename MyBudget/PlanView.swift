@@ -4,6 +4,7 @@ import SwiftUI
 enum SidebarItem: Hashable {
     case plan
     case allAccounts
+    case imports
     case account(Account.ID)
 }
 
@@ -11,19 +12,27 @@ enum SidebarItem: Hashable {
 struct PlanView: View {
     let plan: PlanModel
 
+    @State private var inbox: ImportInbox
     @State private var selection: SidebarItem? = .plan
     @State private var addingAccount = false
     @State private var editor: TransactionEditor?
 
+    init(plan: PlanModel) {
+        self.plan = plan
+        _inbox = State(initialValue: ImportInbox(plan: plan))
+    }
+
     var body: some View {
         NavigationSplitView {
-            AccountSidebar(plan: plan, selection: $selection, addingAccount: $addingAccount)
+            AccountSidebar(plan: plan, inbox: inbox, selection: $selection, addingAccount: $addingAccount)
                 .navigationSplitViewColumnWidth(min: 220, ideal: 280, max: 400)
         } detail: {
             if selection == .plan || selection == nil {
                 PlanBudgetView(plan: plan)
+            } else if selection == .imports {
+                ImportsView(plan: plan, inbox: inbox)
             } else {
-                RegisterView(plan: plan, accountID: selectedAccountID, editor: $editor)
+                RegisterView(plan: plan, inbox: inbox, accountID: selectedAccountID, editor: $editor)
             }
         }
         // The month's totals, beside the Plan page, in an inspector so the
@@ -56,7 +65,12 @@ struct PlanView: View {
             if case .account(let id) = selection, plan.account(id: id) == nil {
                 selection = .plan
             }
+            // A new or renamed account gets its folder.
+            inbox.scheduleScan()
         }
+        // Watches the monitored folder while the plan is open.
+        .task { await inbox.run() }
+        .focusedSceneValue(\.showImports, PlanAction { selection = .imports })
     }
 
     private var isPlanPage: Bool { selection == .plan || selection == nil }
@@ -70,6 +84,7 @@ struct PlanView: View {
         case .account(let id): plan.account(id: id)?.name ?? ""
         case .plan, nil: "Plan"
         case .allAccounts: "All Accounts"
+        case .imports: "Imports"
         }
     }
 }
@@ -83,6 +98,7 @@ struct PlanAction {
 extension FocusedValues {
     @Entry var newAccount: PlanAction?
     @Entry var newTransaction: PlanAction?
+    @Entry var showImports: PlanAction?
 }
 
 /// File menu commands: add a transaction or an account, switch plans, or go
@@ -91,6 +107,7 @@ struct PlanCommands: Commands {
     let app: AppModel
     @FocusedValue(\.newAccount) private var newAccount
     @FocusedValue(\.newTransaction) private var newTransaction
+    @FocusedValue(\.showImports) private var showImports
 
     var body: some Commands {
         CommandGroup(after: .newItem) {
@@ -101,6 +118,12 @@ struct PlanCommands: Commands {
             Button("New Account…") { newAccount?() }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
                 .disabled(newAccount == nil)
+
+            Divider()
+
+            Button("Imports and Monitored Folder") { showImports?() }
+                .keyboardShortcut("i", modifiers: [.command, .shift])
+                .disabled(showImports == nil)
 
             Divider()
 

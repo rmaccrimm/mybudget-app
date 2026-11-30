@@ -10,8 +10,13 @@
 	<!-- The server inherits this sandbox (Server.entitlements), and it has to listen. -->
 	<key>com.apple.security.network.server</key>
 	<true/>
-	<!-- Import File reads the bank statement the user picks in the open panel. -->
-	<key>com.apple.security.files.user-selected.read-only</key>
+	<!-- Import File reads the bank statement the user picks in the open panel,
+	     and the monitored folder gets a folder made in it for each account. -->
+	<key>com.apple.security.files.user-selected.read-write</key>
+	<true/>
+	<!-- The monitored folder is kept as a security-scoped bookmark, so the app
+	     can reach it again after a relaunch. -->
+	<key>com.apple.security.files.bookmarks.app-scope</key>
 	<true/>
 </dict>
 </plist>
