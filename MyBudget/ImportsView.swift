@@ -181,6 +181,12 @@ struct ImportsView: View {
             }
         }
         .formStyle(.grouped)
+        // A grouped form that reaches the toolbar hides the toolbar's
+        // background until it scrolls, so the toolbar takes the page's color
+        // and loses its divider, unlike on the Plan page and the register.
+        // (toolbarBackgroundVisibility doesn't change that here.) A point of
+        // space keeps the form clear of it; the divider covers that point.
+        .padding(.top, 1)
     }
 }
 
