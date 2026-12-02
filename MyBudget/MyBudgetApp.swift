@@ -8,7 +8,13 @@ struct MyBudgetApp: App {
     var body: some Scene {
         Window("MyBudget", id: "main") {
             ContentView(model: appDelegate.model)
+                // No title in the toolbar, so its leading edge is free for
+                // each page's navigation controls.
+                .toolbar(removing: .title)
         }
+        // The full-height unified toolbar, a little taller than the compact
+        // one a window without a title gets by default.
+        .windowToolbarStyle(.unified(showsTitle: false))
         .defaultSize(width: 1160, height: 680)
         .commands { PlanCommands(app: appDelegate.model) }
 

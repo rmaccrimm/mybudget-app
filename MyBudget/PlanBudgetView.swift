@@ -27,7 +27,7 @@ struct PlanBudgetView: View {
     var body: some View {
         main
             .toolbar {
-                ToolbarItemGroup(placement: .principal) {
+                ToolbarItemGroup(placement: .navigation) {
                     Button {
                         plan.selectMonth(plan.selectedMonth.adding(months: -1))
                     } label: {
@@ -60,6 +60,18 @@ struct PlanBudgetView: View {
                     }
                     .disabled(plan.selectedMonth >= navigable.upperBound)
                     .help("Next Month")
+                }
+                ToolbarItem(placement: .principal) {
+                    if let month = plan.month {
+                        HeaderBar(
+                            month: month,
+                            currencyCode: currency,
+                            moving: movingBinding(Category.readyToAssign),
+                            movePopover: { movePopover(from: Category.readyToAssign) },
+                            onManual: { moveSource = Category.readyToAssign },
+                            onAutomatic: showAutoAssign
+                        )
+                    }
                 }
                 ToolbarItemGroup(placement: .primaryAction) {
                     Button(action: addCategory) {
@@ -105,20 +117,10 @@ struct PlanBudgetView: View {
             }
     }
 
-    /// Ready to Assign above the grid.
+    /// The grid, under any error loading the month. Ready to Assign is in
+    /// the toolbar.
     private var main: some View {
         VStack(spacing: 0) {
-            if let month = plan.month {
-                HeaderBar(
-                    month: month,
-                    currencyCode: currency,
-                    moving: movingBinding(Category.readyToAssign),
-                    movePopover: { movePopover(from: Category.readyToAssign) },
-                    onManual: { moveSource = Category.readyToAssign },
-                    onAutomatic: showAutoAssign
-                )
-                Divider()
-            }
             if let loadError {
                 Text(loadError).foregroundStyle(.red).padding(8)
             }
@@ -477,6 +479,8 @@ private struct AssignedField: View {
     }
 }
 
+/// Ready to Assign and the Assign menu, in the middle of the Plan page's
+/// toolbar.
 private struct HeaderBar: View {
     let month: MonthBudget
     let currencyCode: String
@@ -486,23 +490,19 @@ private struct HeaderBar: View {
     var onAutomatic: () -> Void
 
     var body: some View {
-        HStack {
-            HStack(spacing: 14) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Ready to Assign").font(.caption).foregroundStyle(.secondary)
-                    Text(Money.format(month.readyToAssign, currencyCode: currencyCode, narrow: true))
-                        .font(.title2.weight(.semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(month.readyToAssign < 0 ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
-                }
-                AssignMenu(onManual: onManual, onAutomatic: onAutomatic)
-                    .help("Move money from Ready to Assign, or fill underfunded targets")
-                    .popover(isPresented: $moving, arrowEdge: .bottom, content: movePopover)
+        HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Ready to Assign").font(.caption).foregroundStyle(.secondary)
+                Text(Money.format(month.readyToAssign, currencyCode: currencyCode, narrow: true))
+                    .font(.title3.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(month.readyToAssign < 0 ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
             }
-            Spacer()
+            AssignMenu(onManual: onManual, onAutomatic: onAutomatic)
+                .help("Move money from Ready to Assign, or fill underfunded targets")
+                .popover(isPresented: $moving, arrowEdge: .bottom, content: movePopover)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .fixedSize()
     }
 }
 

@@ -49,7 +49,6 @@ struct PlanChooser: View {
         .padding(20)
         .frame(maxWidth: 520, maxHeight: 480)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .navigationTitle("MyBudget")
         .onAppear { selection = selection ?? model.plans.first?.id }
         .sheet(isPresented: $creatingPlan) {
             NewPlanSheet(model: model) { plan in open(plan.id) }

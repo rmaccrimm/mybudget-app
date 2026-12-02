@@ -74,6 +74,7 @@ struct ImportsView: View {
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
+        TrailingActionsSpacer()
         ToolbarItemGroup(placement: .primaryAction) {
             if inbox.isMonitoring {
                 Button {

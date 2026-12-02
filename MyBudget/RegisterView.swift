@@ -23,8 +23,6 @@ struct RegisterView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            BalanceBar(plan: plan, accounts: accounts)
-            Divider()
             if !waiting.isEmpty {
                 PendingBanner(items: waiting) {
                     importing = ImportRequest(source: .pending(waiting[0]))
@@ -38,6 +36,10 @@ struct RegisterView: View {
             table
         }
         .toolbar {
+            ToolbarItem(placement: .navigation) {
+                BalanceBar(plan: plan, accounts: accounts)
+            }
+            TrailingActionsSpacer()
             ToolbarItemGroup(placement: .primaryAction) {
                 Button {
                     choosingFile = true
@@ -385,6 +387,8 @@ private struct PendingBanner: View {
     }
 }
 
+/// Cleared + Uncleared = Working Balance, at the left of the register's
+/// toolbar.
 private struct BalanceBar: View {
     let plan: PlanModel
     let accounts: [Account]
@@ -396,14 +400,12 @@ private struct BalanceBar: View {
             figure("Uncleared", accounts.reduce(0) { $0 + $1.unclearedBalance })
             Text("=").foregroundStyle(.tertiary)
             figure("Working Balance", accounts.reduce(0) { $0 + $1.balance })
-            Spacer()
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+        .fixedSize()
     }
 
     private func figure(_ title: String, _ amount: Int) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
+        VStack(alignment: .leading, spacing: 0) {
             Text(Money.format(amount, currencyCode: plan.currencyCode))
                 .font(.headline)
                 .monospacedDigit()

@@ -45,8 +45,6 @@ struct PlanView: View {
             }
             .inspectorColumnWidth(min: 230, ideal: 230, max: 320)
         }
-        .navigationTitle(plan.plan.name)
-        .navigationSubtitle(subtitle)
         .sheet(isPresented: $addingAccount) {
             AddAccountSheet(plan: plan) { account in
                 selection = .account(account.id)
@@ -77,15 +75,6 @@ struct PlanView: View {
 
     private var selectedAccountID: Account.ID? {
         if case .account(let id) = selection { id } else { nil }
-    }
-
-    private var subtitle: String {
-        switch selection {
-        case .account(let id): plan.account(id: id)?.name ?? ""
-        case .plan, nil: "Plan"
-        case .allAccounts: "All Accounts"
-        case .imports: "Imports"
-        }
     }
 }
 

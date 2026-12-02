@@ -20,3 +20,15 @@ private struct BrightToolbarLabel: ViewModifier {
         content.foregroundStyle(isEnabled ? AnyShapeStyle(Color.primary) : AnyShapeStyle(.primary))
     }
 }
+
+/// An empty item in the middle of the toolbar. The window shows no title, and
+/// without one `.primaryAction` items sit right after the leading items;
+/// something in the middle is what pushes them to the trailing edge. Pages
+/// with nothing of their own in the middle add this.
+struct TrailingActionsSpacer: ToolbarContent {
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .principal) {
+            Color.clear.frame(width: 0, height: 0)
+        }
+    }
+}
