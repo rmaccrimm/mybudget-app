@@ -1,8 +1,7 @@
 import SwiftUI
 
 /// The Plan page: each category's target, assigned, activity and available
-/// for the selected month, under Ready to Assign. `PlanView` shows the
-/// month's other totals beside it, in an inspector.
+/// for the selected month, under Ready to Assign.
 struct PlanBudgetView: View {
     let plan: PlanModel
 
@@ -503,41 +502,6 @@ private struct HeaderBar: View {
                 .popover(isPresented: $moving, arrowEdge: .bottom, content: movePopover)
         }
         .fixedSize()
-    }
-}
-
-/// The month's totals, in the Plan page's inspector on the right.
-struct MonthSidebar: View {
-    let month: MonthBudget
-    let title: String
-    let currencyCode: String
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                Text(title)
-                    .font(.headline)
-                    .padding(.bottom, 8)
-                stat("Left Over from Last Month", month.leftOverFromLastMonth)
-                stat("Income", month.income)
-                stat("Assigned", month.assigned)
-                stat("Activity", month.activity)
-                stat("Assigned in Future", month.assignedInFuture)
-            }
-            .padding(16)
-        }
-    }
-
-    private func stat(_ title: String, _ value: Int) -> some View {
-        VStack(spacing: 0) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(title).font(.callout).foregroundStyle(.secondary)
-                Spacer(minLength: 8)
-                Text(Money.format(value, currencyCode: currencyCode, narrow: true)).monospacedDigit()
-            }
-            .padding(.vertical, 7)
-            Divider()
-        }
     }
 }
 
