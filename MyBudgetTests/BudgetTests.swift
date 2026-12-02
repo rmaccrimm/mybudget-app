@@ -146,6 +146,11 @@ struct BudgetTests {
         #expect(move["group_id"] as? String == "BILLS_ID")
         #expect(move.keys.sorted() == ["group_id"])
 
+        // SPEC 7.9.
+        let place = try Self.json(CategoryPatch(groupId: "BILLS_ID", position: 0))
+        #expect(place.keys.sorted() == ["group_id", "position"])
+        #expect(place["position"] as? Int == 0)
+
         #expect(CategoryPatch().isEmpty)
         #expect(!CategoryPatch(note: .some("due on the 1st")).isEmpty)
     }

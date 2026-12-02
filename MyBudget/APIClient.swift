@@ -77,6 +77,19 @@ struct APIClient: Sendable {
         return try decode(await send("POST", "plans/\(planID)/category_groups", body: Body(name: name)).0)
     }
 
+    /// SPEC 7.10: moves a group to `position` among the plan's other own
+    /// groups.
+    func moveCategoryGroup(
+        planID: Plan.ID, groupID: CategoryGroup.ID, position: Int
+    ) async throws -> CategoryGroup {
+        struct Body: Encodable { let position: Int }
+        return try decode(
+            await send(
+                "PATCH", "plans/\(planID)/category_groups/\(groupID)", body: Body(position: position)
+            ).0
+        )
+    }
+
     /// SPEC 7.5: a user category at the end of the group.
     func createCategory(
         planID: Plan.ID, groupID: CategoryGroup.ID, name: String, note: String? = nil

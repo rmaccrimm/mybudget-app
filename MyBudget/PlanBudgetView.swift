@@ -16,6 +16,15 @@ struct PlanBudgetView: View {
     /// header, or a category whose Available was clicked.
     @State private var moveSource: Category.ID?
     @State private var autoAssign: AutoAssignRequest?
+    /// The category or group being dragged, and where dropping it now would
+    /// put it.
+    @State private var dragging: PlanDragItem?
+    @State private var dropTarget: DropTarget?
+
+    private struct DropTarget: Equatable {
+        let row: PlanRowID
+        let slot: DropSlot
+    }
 
     private var currency: String { plan.currencyCode }
 
@@ -140,7 +149,8 @@ struct PlanBudgetView: View {
         }
     }
 
-    /// Fills underfunded targets in page order, the order the user sees.
+    /// Fills underfunded targets in page order, the order the user sees and
+    /// arranges by dragging.
     private func showAutoAssign() {
         guard let month = plan.month else { return }
         let underfunded = plan.visibleCategoryGroups
@@ -197,6 +207,7 @@ struct PlanBudgetView: View {
                                 movePopover: { movePopover(from: category.id) },
                                 onMove: { moveSource = category.id }
                             )
+                            .modifier(reorderable(.category(category.id), dragging: .category(category.id)))
                             Divider()
                         }
                     } header: {
@@ -210,9 +221,73 @@ struct PlanBudgetView: View {
                                 ? nil
                                 : { categoryEditor = .add(defaultGroup: group.id) }
                         )
+                        // Credit Card Payments stays first (SPEC 7.10).
+                        .modifier(reorderable(.group(group.id), dragging: group.internal ? nil : .group(group.id)))
                     }
                 }
             }
+        }
+    }
+
+    // MARK: Reordering
+
+    private func reorderable(_ row: PlanRowID, dragging item: PlanDragItem?) -> Reorderable {
+        Reorderable(
+            row: row,
+            item: item,
+            indicator: indicator(on: row),
+            onDragStart: { dragging = $0 },
+            onHover: hover,
+            onExit: { if dropTarget?.row == $0 { dropTarget = nil } },
+            onDrop: drop
+        )
+    }
+
+    /// The move that dropping what's dragged on `row` would make, and where.
+    private func move(onto row: PlanRowID, lowerHalf: Bool) -> (DropSlot, CategoryMove)? {
+        guard let dragging,
+              let slot = DropSlot.dropping(dragging, on: row, lowerHalf: lowerHalf, in: plan.visibleCategoryGroups),
+              let move = CategoryMove(dropping: dragging, at: slot, in: plan.categoryGroups)
+        else { return nil }
+        return (slot, move)
+    }
+
+    /// Shows where a drop would go; returns whether it would do anything.
+    private func hover(_ row: PlanRowID, lowerHalf: Bool) -> Bool {
+        guard let (slot, _) = move(onto: row, lowerHalf: lowerHalf) else {
+            dropTarget = nil
+            return false
+        }
+        dropTarget = DropTarget(row: row, slot: slot)
+        return true
+    }
+
+    private func drop(on row: PlanRowID, lowerHalf: Bool) -> Bool {
+        defer {
+            dropTarget = nil
+            dragging = nil
+        }
+        guard let (_, move) = move(onto: row, lowerHalf: lowerHalf) else { return false }
+        Task {
+            do {
+                try await plan.move(move)
+            } catch {
+                actionError = error.localizedDescription
+            }
+        }
+        return true
+    }
+
+    /// The edge of `row` to draw the drop line on, if the drop goes there.
+    private func indicator(on row: PlanRowID) -> VerticalEdge? {
+        switch (dropTarget?.slot, row) {
+        case (.before(let id)?, .category(let rowID)) where id == rowID: .top
+        case (.after(let id)?, .category(let rowID)) where id == rowID: .bottom
+        case (.startOf(let id)?, .group(let rowID)) where id == rowID: .bottom
+        case (.beforeGroup(let id)?, .group(let rowID)) where id == rowID: .top
+        case (.afterGroup(let id)?, .category(let rowID)):
+            plan.visibleCategoryGroups.first { $0.id == id }?.categories.last?.id == rowID ? .bottom : nil
+        default: nil
         }
     }
 
@@ -233,6 +308,73 @@ private enum Column {
     static let target: CGFloat = 230
     /// Between columns.
     static let spacing: CGFloat = 8
+    /// How far a category's name sits in from its group's.
+    static let indent: CGFloat = 20
+}
+
+/// A Plan page row that can be dragged, if `item` is set, and dropped on.
+/// While a drop on it would go next to it, a line marks the edge it goes on.
+private struct Reorderable: ViewModifier {
+    let row: PlanRowID
+    let item: PlanDragItem?
+    let indicator: VerticalEdge?
+    var onDragStart: (PlanDragItem) -> Void
+    /// The pointer is over the row, in its lower half or not. Returns whether
+    /// a drop there would do anything.
+    var onHover: (PlanRowID, Bool) -> Bool
+    var onExit: (PlanRowID) -> Void
+    var onDrop: (PlanRowID, Bool) -> Bool
+
+    @State private var height: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        draggable(content)
+            .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
+            .overlay(alignment: indicator == .top ? .top : .bottom) {
+                if indicator != nil {
+                    Rectangle()
+                        .fill(Color.accentColor)
+                        .frame(height: 2)
+                        .allowsHitTesting(false)
+                }
+            }
+            .onDrop(of: [.planItem], delegate: Delegate(row: row, height: height, modifier: self))
+    }
+
+    @ViewBuilder
+    private func draggable(_ content: Content) -> some View {
+        if let item {
+            content.onDrag {
+                onDragStart(item)
+                // The page keeps what's dragged; the item only has to be one
+                // of its own, so nothing outside the app takes the drop.
+                let provider = NSItemProvider()
+                provider.registerDataRepresentation(for: .planItem, visibility: .ownProcess) { load in
+                    load(Data(), nil)
+                    return nil
+                }
+                return provider
+            }
+        } else {
+            content
+        }
+    }
+
+    private struct Delegate: DropDelegate {
+        let row: PlanRowID
+        let height: CGFloat
+        let modifier: Reorderable
+
+        private func lowerHalf(_ info: DropInfo) -> Bool { info.location.y > height / 2 }
+
+        func dropUpdated(info: DropInfo) -> DropProposal? {
+            DropProposal(operation: modifier.onHover(row, lowerHalf(info)) ? .move : .forbidden)
+        }
+
+        func dropExited(info: DropInfo) { modifier.onExit(row) }
+
+        func performDrop(info: DropInfo) -> Bool { modifier.onDrop(row, lowerHalf(info)) }
+    }
 }
 
 private struct ColumnHeader: View {
@@ -310,7 +452,10 @@ private struct CategoryRow: View {
 
     var body: some View {
         HStack(spacing: Column.spacing) {
-            Text(category.name).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            Text(category.name)
+                .lineLimit(1)
+                .padding(.leading, Column.indent)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
             Group {
                 if !isPayment, let status = entry?.targetStatus(currencyCode: currencyCode) {

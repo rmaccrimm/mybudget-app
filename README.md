@@ -70,6 +70,7 @@ log show --last 5m --info --predicate 'subsystem == "local.mybudget.MyBudget"'
 
 - **Plan chooser:** at launch the window lists the plans. Double-click one or press Open; New Plan… names a plan and picks its currency. The app reopens the last plan at the next launch. File ▸ Switch Plan changes plans, and File ▸ All Plans… (⇧⌘O) goes back to the chooser.
 - **Plan:** the sidebar's Plan item shows each category's target, assigned, activity and available for the month. The toolbar's left end steps through months, and the month title opens a calendar to jump to one. Ready to Assign and the Assign menu sit in the middle of the toolbar. Months go back without limit and forward two months past the current one. New Category in the toolbar, or the + beside a group's name, adds one; right-click a category to edit it (name, note, group), set its target or delete it. Deleting asks what to move its transactions and assigned money to. A category in use must be moved, and an unused one can return its money to Ready to Assign. While the month has transactions without a category, or uncategorized money carried in from an earlier month (SPEC 16.2), a yellow Uncategorized row heads the list with their activity and available (SPEC 16.3). Nothing can be assigned to it; give the transactions categories in the register.
+- **Arranging the Plan page:** categories sit indented under their group's name. Drag a category to move it within its group, or into another group, which reassigns it; drag a group's name to move the whole group. A line shows where the drop goes, and a drop that would change nothing shows none. Credit Card Payments stays first, and its payment categories can be reordered but stay in it. The server keeps the order (SPEC 7.9, 7.10), counting hidden categories and groups, so a drop is placed next to the visible row it lands on. Assign ▸ Automatic fills underfunded targets in the page's order, top to bottom, so the categories above get Ready to Assign first.
 - **Sidebar:** Plan, All Accounts and Imports, then the accounts in collapsible groups (Cash, Credit, Tracking, Closed), each with its total. Empty groups are hidden, and a group's expanded state is remembered. Accounts are in the server's order, oldest first.
 - **Add Account** (at the bottom of the sidebar, or File ▸ New Account…, ⇧⌘N) asks for a name, type, balance, date and note. For credit cards, lines of credit and liabilities it asks for the amount owed and sends it negated.
 - **Right-click an account** to edit its name and note, close or reopen it, or delete it. The server only closes an account with a zero balance (SPEC 5.8), so Close Account is disabled until then, and only deletes one with no transactions (SPEC 5.9).
@@ -101,6 +102,7 @@ open --env MYBUDGET_SAMPLE_DATA=1 build/Build/Products/Debug/MyBudget.app
 | `MyBudget/Budget.swift` | Months, targets, month entries and their request bodies (SPEC sections 11 and 18) |
 | `MyBudget/PlanBudgetView.swift` | The Plan page: month controls and Ready to Assign in the toolbar, and the category table |
 | `MyBudget/TargetSheet.swift` | The Set Target sheet |
+| `MyBudget/CategoryOrder.swift` | Dragging categories and groups on the Plan page: where a drop goes and the move the server makes (SPEC 7.9, 7.10) |
 | `MyBudget/CategorySheets.swift` | The New/Edit Category sheet and the Delete Category sheet, which moves a category's transactions and money to another category |
 | `MyBudget/MonthPicker.swift` | The calendar popover behind the Plan page's month title |
 | `MyBudget/Account.swift` | Account types, sidebar groups and request bodies (SPEC section 5) |
@@ -123,7 +125,7 @@ open --env MYBUDGET_SAMPLE_DATA=1 build/Build/Products/Debug/MyBudget.app
 | `MyBudget/ImportsView.swift` | The Imports page |
 | `MyBudget/ComboBox.swift` | `NSComboBox` for SwiftUI, for the payee field |
 | `MyBudgetTests/` | Unit and integration tests (Swift Testing) |
-| `Config/` | Entitlements for the app and the bundled server |
+| `Config/` | Entitlements for the app and the bundled server, and `Info.plist` keys merged into the generated one (the Plan page's drag type) |
 | `scripts/embed-server.sh` | The build phase that builds and embeds the server |
 
 ## Known gaps
@@ -135,4 +137,5 @@ open --env MYBUDGET_SAMPLE_DATA=1 build/Build/Products/Debug/MyBudget.app
 - There's no reconciling yet: a reconciled transaction shows a lock, and the app never sets one.
 - Only the open plan's monitored folder is watched. Files dropped for another plan are picked up when it's opened.
 - The app loads every transaction of the plan at once. The server has no paging, which is fine for years of manual entries but may need it once files are imported.
-- The Plan page doesn't hide or reorder categories yet, and doesn't show hidden ones. Groups can't be renamed, hidden or deleted from the app.
+- While a drag scrolls the Plan page, the drop line stays where it was until the pointer moves again; the drop itself goes where the pointer is.
+- The Plan page doesn't hide categories yet, and doesn't show hidden ones. Groups can't be renamed, hidden or deleted from the app.

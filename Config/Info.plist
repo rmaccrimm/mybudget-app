@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Merged into the generated Info.plist. -->
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<!-- A category or group dragged on the Plan page (UTType.planItem). -->
+			<key>UTTypeIdentifier</key>
+			<string>local.mybudget.MyBudget.plan-item</string>
+			<key>UTTypeDescription</key>
+			<string>MyBudget plan item</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

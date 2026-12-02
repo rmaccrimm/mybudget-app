@@ -72,7 +72,7 @@ struct CategoryGroup: Codable, Identifiable, Hashable, Sendable {
 /// A category (SPEC 7.2).
 struct Category: Codable, Identifiable, Hashable, Sendable {
     let id: String
-    let groupId: CategoryGroup.ID
+    var groupId: CategoryGroup.ID
     var name: String
     var hidden: Bool
     var note: String?

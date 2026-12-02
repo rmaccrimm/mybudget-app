@@ -153,17 +153,21 @@ struct AssignedPatch: Encodable, Sendable {
     var assigned: Int
 }
 
-/// The body of `PATCH /plans/{plan}/categories/{id}` for a user category
-/// (SPEC 7.6). Only the fields that are set are sent. `note` is doubly
-/// optional so that `.some(nil)` sends an explicit `null`, which clears it.
+/// The body of `PATCH /plans/{plan}/categories/{id}` (SPEC 7.6, 7.9). Only
+/// the fields that are set are sent. `note` is doubly optional so that
+/// `.some(nil)` sends an explicit `null`, which clears it. A payment
+/// category takes only `position`.
 struct CategoryPatch: Encodable, Sendable, Equatable {
     var name: String?
     var note: String??
     var groupId: CategoryGroup.ID?
+    /// Where the category goes among the other categories of its group, or
+    /// of `groupId`'s when that moves it (SPEC 7.9).
+    var position: Int?
 
     var isEmpty: Bool { self == CategoryPatch() }
 
-    private enum CodingKeys: String, CodingKey { case name, note, groupId }
+    private enum CodingKeys: String, CodingKey { case name, note, groupId, position }
 
     func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
@@ -176,6 +180,7 @@ struct CategoryPatch: Encodable, Sendable, Equatable {
             }
         }
         try container.encodeIfPresent(groupId, forKey: .groupId)
+        try container.encodeIfPresent(position, forKey: .position)
     }
 }
 

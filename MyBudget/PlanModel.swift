@@ -271,6 +271,31 @@ final class PlanModel {
         return saved
     }
 
+    /// Moves a category or group (SPEC 7.9, 7.10). The page shows the move at
+    /// once, and the server's order replaces it once the server answers,
+    /// whether or not the move worked.
+    func move(_ move: CategoryMove) async throws {
+        let before = categoriesByID
+        categoryGroups = move.applied(to: categoryGroups)
+        do {
+            switch move {
+            case let .category(id, groupID, position):
+                // A payment category can't name a group, even its own (SPEC 7.6).
+                let patch = CategoryPatch(
+                    groupId: before[id]?.groupId == groupID ? nil : groupID, position: position
+                )
+                _ = try await client.updateCategory(planID: plan.id, categoryID: id, patch)
+            case let .group(id, position):
+                _ = try await client.moveCategoryGroup(planID: plan.id, groupID: id, position: position)
+            }
+        } catch {
+            if let groups = try? await client.categoryGroups(planID: plan.id) { categoryGroups = groups }
+            throw error
+        }
+        log.info("Moved \(String(describing: move), privacy: .public)")
+        categoryGroups = try await client.categoryGroups(planID: plan.id)
+    }
+
     /// Deletes a category (SPEC 13). With `replacement`, its transactions and
     /// assigned money move to that category; without it, a category in use
     /// fails with 409.
