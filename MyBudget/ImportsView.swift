@@ -72,6 +72,8 @@ struct ImportsView: View {
         return dismissing.count == 1 ? "Dismiss “\(dismissing[0].fileName)”?" : "Dismiss \(dismissing.count) files?"
     }
 
+    /// The monitored folder's actions, titled like the register's, at the
+    /// trailing edge. Choosing and stopping the folder are on the page.
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         TrailingActionsSpacer()
@@ -80,7 +82,7 @@ struct ImportsView: View {
                 Button {
                     inbox.scheduleScan()
                 } label: {
-                    Label("Check Now", systemImage: "arrow.clockwise")
+                    toolbarLabel("Check for New Files", systemImage: "arrow.clockwise")
                 }
                 .help("Look for new files in the monitored folder")
                 .disabled(inbox.isScanning)
@@ -88,20 +90,17 @@ struct ImportsView: View {
                 Button {
                     inbox.reveal()
                 } label: {
-                    Label("Show in Finder", systemImage: "folder")
+                    toolbarLabel("Show in Finder", systemImage: "folder")
                 }
                 .help("Open the monitored folder in Finder")
             }
-            Menu {
-                Button(inbox.isMonitoring ? "Change Folder…" : "Choose Folder…") { choosingFolder = true }
-                if inbox.isMonitoring || !inbox.issues.isEmpty {
-                    Button("Stop Monitoring…") { confirmingStop = true }
-                }
-            } label: {
-                Label("Monitored Folder", systemImage: "folder.badge.gearshape")
-            }
-            .help("Choose or change the monitored folder")
         }
+    }
+
+    private func toolbarLabel(_ title: String, systemImage: String) -> some View {
+        Label(title, systemImage: systemImage)
+            .labelStyle(.titleAndIcon)
+            .brightToolbarLabel()
     }
 
     private var content: some View {
@@ -109,24 +108,42 @@ struct ImportsView: View {
             if let url = inbox.folderURL {
                 Section {
                     LabeledContent("Monitored folder") {
-                        Text(url.path(percentEncoded: false).replacingOccurrences(
-                            of: FileManager.default.homeDirectoryForCurrentUser.path(percentEncoded: false),
-                            with: "~/"
-                        ))
-                        .textSelection(.enabled)
-                        .truncationMode(.middle)
+                        HStack {
+                            Text(url.path(percentEncoded: false).replacingOccurrences(
+                                of: FileManager.default.homeDirectoryForCurrentUser.path(percentEncoded: false),
+                                with: "~/"
+                            ))
+                            .textSelection(.enabled)
+                            .truncationMode(.middle)
+                            Button("Stop Monitoring…") { confirmingStop = true }
+                        }
                     }
                 } footer: {
                     Text("Drop statements into an account's folder. Each new file waits here until you review it; a file with the same contents as one you've had is never offered twice.")
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
+            } else if inbox.issues.isEmpty {
+                // Monitoring stopped with files still waiting. (A folder that
+                // can't be found has its own row under Needs Attention.)
+                Section {
+                    LabeledContent("Monitored folder") {
+                        HStack {
+                            Text("None").foregroundStyle(.secondary)
+                            Button("Choose Folder…") { choosingFolder = true }
+                        }
+                    }
+                }
             }
 
             if !inbox.issues.isEmpty || inbox.lastError != nil {
                 Section("Needs Attention") {
                     ForEach(inbox.issues) { issue in
-                        IssueRow(issue: issue, plan: plan, inbox: inbox) { choosingFolder = true }
+                        IssueRow(
+                            issue: issue, plan: plan, inbox: inbox,
+                            chooseFolder: { choosingFolder = true },
+                            stopMonitoring: { confirmingStop = true }
+                        )
                     }
                     if let error = inbox.lastError {
                         Label(error, systemImage: "exclamationmark.triangle.fill")
@@ -214,6 +231,7 @@ private struct IssueRow: View {
     let plan: PlanModel
     let inbox: ImportInbox
     let chooseFolder: () -> Void
+    let stopMonitoring: () -> Void
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
@@ -262,6 +280,9 @@ private struct IssueRow: View {
     private var actions: some View {
         switch issue {
         case .unavailable:
+            // The saved folder can't be found, so there's no folder row with
+            // these buttons.
+            Button("Stop Monitoring…", action: stopMonitoring)
             Button("Choose Folder…", action: chooseFolder)
         case .missingFolder(let id, _):
             Button("Create Folder") { inbox.createFolder(for: id) }
