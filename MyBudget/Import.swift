@@ -63,6 +63,9 @@ struct ImportOutcome: Decodable, Hashable, Sendable {
         case new
         case matched
         case duplicate
+        /// Dated before the account's starting balance, which already counts
+        /// it, so it's skipped (SPEC 17.17).
+        case beforeStart = "before_start"
     }
 
     let status: Status
@@ -76,6 +79,8 @@ struct OutcomeCounts: Hashable, Sendable {
     var new = 0
     var matched = 0
     var duplicates = 0
+    /// Skipped as dated before the account's starting balance (SPEC 17.17).
+    var beforeStart = 0
 
     init(_ transactions: [BankTransaction] = []) {
         for transaction in transactions {
@@ -83,6 +88,7 @@ struct OutcomeCounts: Hashable, Sendable {
             case .new: new += 1
             case .matched: matched += 1
             case .duplicate: duplicates += 1
+            case .beforeStart: beforeStart += 1
             case nil: break
             }
         }
@@ -93,19 +99,22 @@ struct OutcomeCounts: Hashable, Sendable {
         sum.new += rhs.new
         sum.matched += rhs.matched
         sum.duplicates += rhs.duplicates
+        sum.beforeStart += rhs.beforeStart
         return sum
     }
 
     /// Whether importing would change nothing: every transaction is already
-    /// in the plan.
+    /// in the plan, or skipped as dated before the starting balance.
     var nothingNew: Bool { new == 0 && matched == 0 }
 
-    /// Such as "2 new · 1 matched · 9 already imported".
+    /// Such as "2 new · 1 matched · 9 already imported · 3 before starting
+    /// balance".
     var summary: String {
         var parts: [String] = []
         if new > 0 { parts.append("\(new) new") }
         if matched > 0 { parts.append("\(matched) matched") }
         if duplicates > 0 { parts.append("\(duplicates) already imported") }
+        if beforeStart > 0 { parts.append("\(beforeStart) before starting balance") }
         return parts.isEmpty ? "No transactions" : parts.joined(separator: " · ")
     }
 }
@@ -183,6 +192,32 @@ struct StatementResult: Decodable, Hashable, Sendable {
     let imported: [Transaction]
     let matched: [Transaction]
     let duplicates: [DuplicateTransaction]
+    /// Bank transactions skipped as dated before the account's starting
+    /// balance (SPEC 17.17), as the file has them, like `duplicates` without
+    /// `transaction_id`. Empty from a server that predates the clause.
+    let beforeStart: [SkippedTransaction]
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        accountId = try container.decode(Account.ID.self, forKey: .accountId)
+        imported = try container.decode([Transaction].self, forKey: .imported)
+        matched = try container.decode([Transaction].self, forKey: .matched)
+        duplicates = try container.decode([DuplicateTransaction].self, forKey: .duplicates)
+        beforeStart = try container.decodeIfPresent([SkippedTransaction].self, forKey: .beforeStart) ?? []
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case accountId, imported, matched, duplicates, beforeStart
+    }
+}
+
+/// A bank transaction an import skipped, as the file has it (SPEC 17.8).
+struct SkippedTransaction: Decodable, Hashable, Sendable {
+    let id: String
+    let date: String
+    let amount: Int
+    let payeeName: String?
+    let memo: String?
 }
 
 /// A bank transaction skipped because the account already has it (SPEC 17.9).

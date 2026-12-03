@@ -190,6 +190,46 @@ struct PendingImportDecodingTests {
         #expect(!counts.nothingNew)
     }
 
+    @Test func countsTransactionsBeforeTheStartAsNothingNew() throws {
+        // SPEC 17.16 and 17.17: a bank transaction dated before the account's
+        // starting balance is skipped, so it adds nothing.
+        let json = """
+            [{"import_id": "1", "type": null, "date": "2026-09-28", "amount": -5000, "name": null, "memo": null,
+              "outcome": {"status": "before_start", "transaction_id": null}},
+             {"import_id": "2", "type": null, "date": "2026-09-30", "amount": -7000, "name": null, "memo": null,
+              "outcome": {"status": "before_start", "transaction_id": null}},
+             {"import_id": "3", "type": null, "date": "2026-10-20", "amount": -64990, "name": null, "memo": null,
+              "outcome": {"status": "duplicate", "transaction_id": "POWER_TXN_ID"}}]
+            """
+        let transactions = try decoder.decode([BankTransaction].self, from: Data(json.utf8))
+        #expect(transactions.map(\.outcome?.status) == [.beforeStart, .beforeStart, .duplicate])
+        #expect(transactions[0].outcome?.transactionId == nil)
+        let counts = OutcomeCounts(transactions)
+        #expect((counts.new, counts.matched, counts.duplicates, counts.beforeStart) == (0, 0, 1, 2))
+        #expect(counts.summary == "1 already imported · 2 before starting balance")
+        #expect(counts.nothingNew)
+        #expect((counts + counts).beforeStart == 4)
+    }
+
+    @Test func decodesTransactionsSkippedBeforeTheStart() throws {
+        // SPEC 17.7: each statement's result lists them, as bank data.
+        let json = """
+            {"account_id": "CHECKING_ID", "imported": [], "matched": [], "duplicates": [],
+             "before_start": [{"id": "1", "date": "2026-09-28", "amount": -5000,
+                               "payee_name": "CORNER SHOP", "memo": null}]}
+            """
+        let result = try decoder.decode(StatementResult.self, from: Data(json.utf8))
+        #expect(result.beforeStart == [
+            SkippedTransaction(id: "1", date: "2026-09-28", amount: -5000, payeeName: "CORNER SHOP", memo: nil)
+        ])
+
+        // A server from before SPEC 17.17 sends none.
+        let older = """
+            {"account_id": "CHECKING_ID", "imported": [], "matched": [], "duplicates": []}
+            """
+        #expect(try decoder.decode(StatementResult.self, from: Data(older.utf8)).beforeStart.isEmpty)
+    }
+
     @Test func sendsThePendingImportInsteadOfTheFile() throws {
         let body = APIClient.ImportBody(.pending("P"), statements: [nil, StatementOptions(accountId: "A")])
         let json = String(decoding: try APIClient.encoder.encode(body), as: UTF8.self)

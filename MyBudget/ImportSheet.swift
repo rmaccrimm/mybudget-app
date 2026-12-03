@@ -201,12 +201,22 @@ struct ImportSheet: View {
                             .monospacedDigit()
                             .foregroundStyle(shown.amount < 0 ? Color.primary : Color.green)
                     }
-                    .opacity(outcome?.status == .duplicate ? 0.5 : 1)
+                    .opacity(Self.opacity(outcome))
                 }
             }
             .padding(.vertical, 4)
         }
         .frame(maxHeight: 220)
+    }
+
+    /// Rows the import will skip are dimmed: duplicates, and more so those
+    /// dated before the starting balance (SPEC 17.17), which never get in.
+    private static func opacity(_ outcome: ImportOutcome?) -> Double {
+        switch outcome?.status {
+        case .duplicate: 0.5
+        case .beforeStart: 0.4
+        case .new, .matched, nil: 1
+        }
     }
 
     // MARK: Results
@@ -220,6 +230,9 @@ struct ImportSheet: View {
                         LabeledContent("Added", value: "\(outcome.imported.count)")
                         LabeledContent("Matched to transactions you entered", value: "\(outcome.matched.count)")
                         LabeledContent("Already imported, skipped", value: "\(outcome.duplicates.count)")
+                        if !outcome.beforeStart.isEmpty {
+                            LabeledContent("Before starting balance, skipped", value: "\(outcome.beforeStart.count)")
+                        }
                         if let ledger = statement.ledgerBalance,
                            let account = plan.account(id: outcome.accountId) {
                             let bank = choices[index].invertAmounts ? -ledger : ledger
@@ -244,10 +257,17 @@ struct ImportSheet: View {
                         Text(header(statement, outcome)).font(.subheadline.weight(.semibold))
                     }
                 } footer: {
-                    if let outcome, !outcome.matched.isEmpty {
-                        Text("Matched transactions keep what you entered and are now cleared.")
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                    if let outcome, !outcome.matched.isEmpty || !outcome.beforeStart.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            if !outcome.matched.isEmpty {
+                                Text("Matched transactions keep what you entered and are now cleared.")
+                            }
+                            if !outcome.beforeStart.isEmpty {
+                                Text("Transactions dated before the account's starting balance are skipped, since the starting balance already counts them.")
+                            }
+                        }
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
             }
@@ -396,6 +416,9 @@ private struct OutcomeTag: View {
                     .help("Matches a transaction you entered, which will be cleared")
             case .duplicate:
                 Image(systemName: "checkmark.circle").foregroundStyle(.secondary).help("Already imported: will be skipped")
+            case .beforeStart:
+                Image(systemName: "minus.circle").foregroundStyle(.secondary)
+                    .help("Dated before this account's starting balance: will be skipped")
             case nil:
                 Color.clear
             }
