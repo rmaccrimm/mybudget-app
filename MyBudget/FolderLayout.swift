@@ -48,8 +48,9 @@ enum FolderLayout {
     /// An account name made safe as a folder name, by the rules the server
     /// uses for plan files (SPEC 15.3): characters Finder or other systems
     /// can't take become `_`, the name is cut to 200 bytes, and white space
-    /// and dots are trimmed from its ends.
-    static func safeName(_ name: String) -> String {
+    /// and dots are trimmed from its ends. `empty` is the name when nothing
+    /// is left.
+    static func safeName(_ name: String, empty: String = "Account") -> String {
         let unsafe = Set("/\\:*?\"<>|")
         var result = String(String.UnicodeScalarView(name.unicodeScalars.map { scalar in
             scalar.value < 0x20 || scalar.value == 0x7F || unsafe.contains(Character(scalar)) ? "_" : scalar
@@ -57,7 +58,7 @@ enum FolderLayout {
         while result.utf8.count > 200 { result.removeLast() }
         let trimmed = result.unicodeScalars.drop { isTrimmed($0) }.reversed().drop { isTrimmed($0) }.reversed()
         result = String(String.UnicodeScalarView(trimmed))
-        return result.isEmpty ? "Account" : result
+        return result.isEmpty ? empty : result
     }
 
     private static func isTrimmed(_ scalar: Unicode.Scalar) -> Bool {

@@ -30,7 +30,10 @@ struct PlanChooser: View {
                     }
                     .padding(.vertical, 2)
                 }
-                .contextMenu(forSelectionType: Plan.ID.self) { _ in
+                .contextMenu(forSelectionType: Plan.ID.self) { ids in
+                    if model.hasPlanFiles, let id = ids.first {
+                        Button("Show in Finder") { reveal(id) }
+                    }
                 } primaryAction: { ids in
                     if let id = ids.first { open(id) }
                 }
@@ -40,6 +43,10 @@ struct PlanChooser: View {
                 HStack {
                     Button("New Plan…") { creatingPlan = true }
                     Spacer()
+                    if model.hasPlanFiles {
+                        Button("Show in Finder") { selection.map(reveal) }
+                            .disabled(selection == nil)
+                    }
                     Button("Open") { selection.map(open) }
                         .keyboardShortcut(.defaultAction)
                         .disabled(selection == nil)
@@ -60,6 +67,11 @@ struct PlanChooser: View {
         } message: {
             Text(openError ?? "")
         }
+    }
+
+    private func reveal(_ id: Plan.ID) {
+        guard let plan = model.plans.first(where: { $0.id == id }) else { return }
+        model.revealInFinder(plan)
     }
 
     private func open(_ id: Plan.ID) {

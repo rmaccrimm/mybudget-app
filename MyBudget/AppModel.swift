@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Observation
 import os
 
@@ -22,14 +22,8 @@ final class AppModel {
 
     @ObservationIgnored private let server: ServerProcess
     @ObservationIgnored private var client: APIClient?
-    @ObservationIgnored private let defaults: UserDefaults
 
-    /// The plan to reopen at launch. Ids are never reused (SPEC 3.5), so a
-    /// stale one simply isn't found.
-    private static let lastPlanKey = "LastOpenPlanID"
-
-    init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
+    init() {
         server = ServerProcess(dataDirectory: Self.usesSampleData ? nil : ServerProcess.defaultDataDirectory)
     }
 
@@ -67,11 +61,10 @@ final class AppModel {
             return
         }
 
+        // Saved plans always start at the chooser; only sample data opens
+        // straight away.
         if Self.usesSampleData, let sample = plans.first {
             try? await open(sample)
-        } else if let id = defaults.string(forKey: Self.lastPlanKey),
-                  let plan = plans.first(where: { $0.id == id }) {
-            try? await open(plan)
         }
     }
 
@@ -86,24 +79,33 @@ final class AppModel {
         return plan
     }
 
-    /// Loads the plan's accounts, then shows it. A plan opened while showing
-    /// sample data isn't saved, so it isn't remembered either.
+    /// Loads the plan's accounts, then shows it.
     func open(_ plan: Plan) async throws {
         let model = PlanModel(plan: plan, client: try requireClient())
         try await model.reload()
         openPlan = model
-        if !Self.usesSampleData {
-            defaults.set(plan.id, forKey: Self.lastPlanKey)
-        }
         log.info("Opened plan \(plan.id, privacy: .public)")
     }
 
-    /// Goes back to the plan chooser, which the next launch shows too.
+    /// Whether plans are saved to files that Finder can show. Sample data
+    /// lives only in the server's memory.
+    var hasPlanFiles: Bool { server.dataDirectory != nil }
+
+    /// Selects the plan's SQLite file in Finder, or opens the data directory
+    /// if the file can't be found under any name the server gives it.
+    func revealInFinder(_ plan: Plan) {
+        guard let directory = server.dataDirectory else { return }
+        if let file = PlanFile.url(for: plan, in: directory) {
+            NSWorkspace.shared.activateFileViewerSelecting([file])
+        } else {
+            log.error("No file found for plan \(plan.id, privacy: .public)")
+            NSWorkspace.shared.open(directory)
+        }
+    }
+
+    /// Goes back to the plan chooser.
     func closePlan() {
         openPlan = nil
-        if !Self.usesSampleData {
-            defaults.removeObject(forKey: Self.lastPlanKey)
-        }
     }
 
     #if DEBUG

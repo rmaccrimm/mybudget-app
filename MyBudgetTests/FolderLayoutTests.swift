@@ -259,3 +259,31 @@ struct PendingImportDecodingTests {
         #expect(deletedFolder.first?.accountID == "SAVINGS")
     }
 }
+
+struct PlanFileTests {
+    @Test func namesFilesAsTheServerDoes() {
+        let plan = Plan(id: "3f9a2c1e-0000-4000-8000-000000000000", name: "Bills/Rent: 2027", currencyCode: "USD")
+        #expect(PlanFile.candidateNames(for: plan) == [
+            "Bills_Rent_ 2027 (3f9a2c1e-0000-4000-8000-000000000000).sqlite",
+            "Bills_Rent_ 2027 (3f9a2c1e).sqlite",
+            "Bills_Rent_ 2027.sqlite",
+        ])
+    }
+
+    @Test func namesAnEmptySafeNamePlan() {
+        let plan = Plan(id: "abc", name: "...", currencyCode: "USD")
+        #expect(PlanFile.candidateNames(for: plan).last == "Plan.sqlite")
+    }
+
+    @Test func prefersTheSuffixedFile() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let plan = Plan(id: "3f9a2c1e-0000-4000-8000-000000000000", name: "household", currencyCode: "USD")
+        #expect(PlanFile.url(for: plan, in: directory) == nil)
+        for name in ["Household.sqlite", "household (3f9a2c1e).sqlite"] {
+            try Data().write(to: directory.appending(path: name))
+        }
+        #expect(PlanFile.url(for: plan, in: directory)?.lastPathComponent == "household (3f9a2c1e).sqlite")
+    }
+}
