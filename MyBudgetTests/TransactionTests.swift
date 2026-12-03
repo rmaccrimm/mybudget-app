@@ -316,6 +316,44 @@ struct BundledImportTests {
         #expect(again.statements.first??.imported.isEmpty == true)
     }
 
+    /// SPEC 17.17: bank transactions dated before the account's starting
+    /// balance are skipped, and the dry run says so.
+    @Test func skipsTransactionsBeforeTheStartingBalance() async throws {
+        let server = ServerProcess(dataDirectory: nil)
+        defer { server.stop() }
+        let client = APIClient(baseURL: try await server.start())
+        let plan = PlanModel(plan: try await client.createPlan(name: "Household"), client: client)
+        try await plan.reload()
+        // The start falls on the payroll, which isn't skipped; the shop
+        // before it is.
+        let checking = try await plan.addAccount(NewAccount(
+            name: "Checking", type: .checking, startingBalance: 2_500_000, startingDate: "2026-10-15"
+        ))
+
+        let options = [StatementOptions(accountId: checking.id)]
+        let dryRun = try await plan.previewImport(.file(Self.statement), statements: options)
+        let transactions = try #require(dryRun.statements.first).transactions
+        #expect(transactions.map(\.outcome?.status) == [.beforeStart, .new, .new])
+        #expect(transactions[0].outcome?.transactionId == nil)
+        let counts = OutcomeCounts(transactions)
+        #expect(counts.summary == "2 new · 1 before starting balance")
+        #expect(!counts.nothingNew)
+
+        let result = try await plan.importFile(.file(Self.statement), statements: options)
+        let outcome = try #require(result.statements.first ?? nil)
+        #expect(outcome.beforeStart.map(\.id) == ["202610050001"])
+        #expect(outcome.beforeStart.first?.amount == -120_000)
+        #expect(outcome.imported.count == 2)
+        #expect(outcome.duplicates.isEmpty)
+        #expect(plan.account(id: checking.id)?.balance == 2_500_000 + 1_800_000 - 64_990)
+
+        // Again, everything is skipped one way or the other: nothing new.
+        let again = try await plan.previewImport(.file(Self.statement), statements: options)
+        let repeated = OutcomeCounts(try #require(again.statements.first).transactions)
+        #expect(repeated.summary == "2 already imported · 1 before starting balance")
+        #expect(repeated.nothingNew)
+    }
+
     /// SPEC section 19 and 17.16: a file from the monitored folder waits,
     /// changing nothing, until it's imported.
     @Test func waitsAsAPendingImportUntilImported() async throws {

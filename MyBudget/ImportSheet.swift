@@ -181,42 +181,17 @@ struct ImportSheet: View {
         return ScrollView {
             LazyVStack(spacing: 4) {
                 ForEach(Array(transactions.enumerated()), id: \.offset) { index, transaction in
-                    let shown = transaction.applying(options)
-                    let outcome = index < outcomes.count ? outcomes[index] : nil
-                    HStack(alignment: .firstTextBaseline) {
-                        OutcomeTag(outcome: outcome)
-                        Text(PlanDate.display(transaction.date))
-                            .monospacedDigit()
-                            .frame(width: 72, alignment: .leading)
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text(shown.payee ?? "No payee")
-                                .foregroundStyle(shown.payee == nil ? .secondary : .primary)
-                            if let memo = shown.memo {
-                                Text(memo).font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                        .lineLimit(1)
-                        Spacer()
-                        Text(Money.format(shown.amount, currencyCode: plan.currencyCode))
-                            .monospacedDigit()
-                            .foregroundStyle(shown.amount < 0 ? Color.primary : Color.green)
-                    }
-                    .opacity(Self.opacity(outcome))
+                    ImportTransactionRow(
+                        transaction: transaction,
+                        outcome: index < outcomes.count ? outcomes[index] : nil,
+                        options: options,
+                        currencyCode: plan.currencyCode
+                    )
                 }
             }
             .padding(.vertical, 4)
         }
         .frame(maxHeight: 220)
-    }
-
-    /// Rows the import will skip are dimmed: duplicates, and more so those
-    /// dated before the starting balance (SPEC 17.17), which never get in.
-    private static func opacity(_ outcome: ImportOutcome?) -> Double {
-        switch outcome?.status {
-        case .duplicate: 0.5
-        case .beforeStart: 0.4
-        case .new, .matched, nil: 1
-        }
     }
 
     // MARK: Results
@@ -397,6 +372,51 @@ struct ImportSheet: View {
             } catch {
                 importError = error.localizedDescription
             }
+        }
+    }
+}
+
+/// One bank transaction in the import sheet's list, as the import will
+/// write it, marked with what importing it would do.
+struct ImportTransactionRow: View {
+    let transaction: BankTransaction
+    let outcome: ImportOutcome?
+    let options: StatementOptions
+    let currencyCode: String
+
+    var body: some View {
+        let shown = transaction.applying(options)
+        HStack(alignment: .firstTextBaseline) {
+            OutcomeTag(outcome: outcome)
+            // Some locales' numeric dates, such as 2026-10-05, are wider than
+            // the column: widen it rather than wrap.
+            Text(PlanDate.display(transaction.date))
+                .monospacedDigit()
+                .fixedSize()
+                .frame(minWidth: 72, alignment: .leading)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(shown.payee ?? "No payee")
+                    .foregroundStyle(shown.payee == nil ? .secondary : .primary)
+                if let memo = shown.memo {
+                    Text(memo).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .lineLimit(1)
+            Spacer()
+            Text(Money.format(shown.amount, currencyCode: currencyCode))
+                .monospacedDigit()
+                .foregroundStyle(shown.amount < 0 ? Color.primary : Color.green)
+        }
+        .opacity(Self.opacity(outcome))
+    }
+
+    /// Rows the import will skip are dimmed: duplicates, and more so those
+    /// dated before the starting balance (SPEC 17.17), which never get in.
+    static func opacity(_ outcome: ImportOutcome?) -> Double {
+        switch outcome?.status {
+        case .duplicate: 0.5
+        case .beforeStart: 0.4
+        case .new, .matched, nil: 1
         }
     }
 }
